@@ -4,6 +4,43 @@ Althyn's live setup app with a **built-in system installer** (replaces the old
 separate `/opt/vamora/installer` binary). Standalone Cargo project; the binary is
 still called `althyn-setup`, so the session runner works unchanged.
 
+## Current status
+
+The core installer engine is in good shape and has been validated locally with the
+project's non-Qt test target. This repo is primarily the CLI/engine + Qt app
+bundle; the real image overlay lives under `image-overlay/` and is used when
+building the VamoraOS live image.
+
+## Quick start
+
+Install the Rust toolchain (stable is sufficient for the current codebase), then
+run the project checks:
+
+```bash
+curl https://sh.rustup.rs -sSf | sh -s -- -y
+source "$HOME/.cargo/env"
+cd /path/to/althyn-live-setup
+cargo test --no-default-features
+```
+
+This was verified successfully in the current environment with the current stable
+Rust toolchain (`rustc 1.99.1`).
+
+For a CLI-only build without the Qt UI:
+
+```bash
+cargo build --no-default-features
+```
+
+For the full Qt/QML app, install the Qt 6 dev packages for your distro and then:
+
+```bash
+cargo build
+```
+
+Typical Debian/Ubuntu packages needed for the Qt UI include `qt6-base-dev`,
+`qt6-declarative-dev`, `qt6-tools-dev`, and `qt6-tools-dev-tools`.
+
 ## Screenshots
 
 <p align="center">
@@ -65,15 +102,30 @@ and passwordless sudo for the live user (or polkit/pkexec).
 
 ## Testing
 
-    cargo test --no-default-features      # planner, parsers, config, job helpers
-    cargo build                           # full app (Qt 6.5+, cxx-qt)
+The project is validated with the non-Qt engine tests, which cover config parsing,
+planner/layout logic, hardware probing, validation, and job helpers:
+
+```bash
+cargo test --no-default-features
+```
+
+This is the recommended baseline check for CI and local validation. It passed in
+this environment.
+
+Optional build checks:
+
+```bash
+cargo build --no-default-features      # CLI/helper only
+cargo build                           # full Qt/QML app (requires Qt 6 dev tooling)
+```
 
 Env switches for tests: `ALTHYN_FORCE_FIRMWARE=efi|bios`, `ALTHYN_ALLOW_LOOP=1` (list loop
 devices), `ALTHYN_ALLOW_NONLIVE=1`, `ALTHYN_SETUP_MODE=live|oem|installed`,
 `ALTHYN_SETUP_DRY=1` (UI runs the helper with `--dry-run`).
 
-Verified on a loop-device disk with a stub root image: BIOS erase, OEM, alongside (ext4 shrink),
-manual, and a UEFI dry run. **Not verified on real hardware / a real Debian image.**
+The code paths above have been exercised in a loop-device test setup (BIOS erase,
+OEM, alongside ext4 shrink, manual layout, and a UEFI dry run). **Not verified on
+real hardware / a real Debian image.**
 
 ## Known limits
 
@@ -83,7 +135,7 @@ manual, and a UEFI dry run. **Not verified on real hardware / a real Debian imag
 * Display-manager autologin config (gdm3/lightdm/sddm) is written per their docs but untested here.
 * No btrfs subvolumes or secure-boot handling beyond what `grub-install` does.
 
-## v0.3 additions
+## Current installer feature set
 
 * **Layouts**: erase / alongside / manual; root ext4, btrfs or xfs; optional separate `/home` (own filesystem); swap sized from RAM; per-partition filesystem and encryption in manual mode; MBR limited to 4 primaries (swap, then /home, are dropped first).
 * **Encryption** (optional): LUKS2 on root, `/home` and swap, unencrypted 1 GiB `/boot`. One passphrase unlocks root; the other containers use key files stored in the encrypted root (`/etc/crypttab`). Needs `cryptsetup` on the live system and `cryptsetup-initramfs` in the image.
