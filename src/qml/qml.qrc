@@ -1,0 +1,8 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/">
+        <file>WelcomeScreen.qml</file>
+        <file>InstallerFlow.qml</file>
+        <file>Icon.qml</file>
+    </qresource>
+</RCC>

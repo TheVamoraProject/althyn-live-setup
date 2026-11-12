@@ -1,0 +1,22 @@
+# Checked by the installer before and after installation: the system image must
+# contain all of these, otherwise the install stops instead of producing a
+# half-working VamoraOS. `path` = file must exist, `pkg` = Debian package installed.
+path /usr/bin/vamora-welcome
+path /usr/bin/vamora-dock
+path /usr/bin/vamora-homescreen
+path /usr/bin/vamora-settings
+path /usr/bin/vamora-statusbar
+path /usr/local/bin/althyn
+path /usr/local/bin/vamorasys
+path /usr/local/bin/vaminfo
+path /usr/local/bin/vamora-launcher
+path /usr/local/bin/vamora-powermenu
+path /usr/lib/x86_64-linux-gnu/qt6/qml/com/vamora/qmldir
+path /usr/share/xsessions/vamora.desktop
+path /etc/VamoraSys/vamora-release
+path /etc/os-release
+path /usr/share/fonts/truetype/inter/Inter-Regular.ttf
+pkg gdm3
+pkg network-manager
+pkg openbox
+pkg picom
