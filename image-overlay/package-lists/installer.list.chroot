@@ -19,6 +19,10 @@ e2fsprogs
 btrfs-progs
 xfsprogs
 ntfs-3g
+exfatprogs
+f2fs-tools
+jfsutils
+util-linux
 rsync
 squashfs-tools
 pciutils

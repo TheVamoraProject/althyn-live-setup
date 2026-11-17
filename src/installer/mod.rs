@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod layout;
 pub mod network;
 pub mod oem;
+pub mod osdetect;
 pub mod packages;
 pub mod probe;
 pub mod sys;

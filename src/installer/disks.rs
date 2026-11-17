@@ -29,6 +29,12 @@ pub struct Partition {
     pub kind: String,
     /// Smallest size the filesystem can be shrunk to (bytes), when known.
     pub min_size: Option<u64>,
+    /// Bytes in use inside the filesystem, when it can be told cheaply (probe only).
+    #[serde(default)]
+    pub used: Option<u64>,
+    /// Operating system / role detected on this partition (probe only).
+    #[serde(default)]
+    pub os: Option<super::osdetect::OsTag>,
 }
 
 impl Partition {
@@ -86,7 +92,7 @@ pub fn partition_path(disk: &str, n: u32) -> String {
 }
 
 /// Partition number from a device path (`/dev/sda3` -> 3, `/dev/nvme0n1p2` -> 2).
-fn trailing_number(path: &str) -> u32 {
+pub fn trailing_number(path: &str) -> u32 {
     let digits: String = path.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
     digits.parse().unwrap_or(0)
 }
@@ -235,6 +241,8 @@ pub fn parse_lsblk(json: &str, include_loop: bool) -> Res<Vec<Disk>> {
                 flags: Vec::new(),
                 kind: "primary".into(),
                 min_size: None,
+                used: None,
+                os: None,
             })
             .collect();
         disks.push(Disk {
@@ -332,6 +340,37 @@ pub fn fs_min_size(rn: &Runner, path: &str, fstype: &str) -> Option<u64> {
     }
 }
 
+/// Bytes used inside a filesystem: mounted -> df; ext2/3/4 and NTFS -> their tools.
+pub fn fs_used(rn: &Runner, p: &Partition) -> Option<u64> {
+    if !p.mountpoints.is_empty() && p.mountpoints[0] != "[SWAP]" {
+        let (ok, out, _) = rn.query_any("df", &["-B1", "--output=used", &p.path]).ok()?;
+        if ok {
+            return out.lines().nth(1)?.trim().parse().ok();
+        }
+    }
+    match p.fstype.as_str() {
+        "ext2" | "ext3" | "ext4" => {
+            let (ok, out, _) = rn.query_any("tune2fs", &["-l", &p.path]).ok()?;
+            if !ok {
+                return None;
+            }
+            let get = |k: &str| -> Option<u64> { out.lines().find_map(|l| l.strip_prefix(k))?.trim().parse().ok() };
+            Some(get("Block count:")?.saturating_sub(get("Free blocks:")?) * get("Block size:")?)
+        }
+        "ntfs" | "ntfs3" => {
+            let (ok, out, err) = rn.query_any("ntfsresize", &["--info", "--force", "--no-progress-bar", &p.path]).ok()?;
+            if !ok {
+                return None;
+            }
+            let t = format!("{out}\n{err}");
+            let l = t.lines().find(|l| l.trim().starts_with("Space in use"))?;
+            let n: f64 = l.split(':').nth(1)?.split_whitespace().next()?.parse().ok()?;
+            Some((n * 1_000_000.0) as u64)
+        }
+        _ => None,
+    }
+}
+
 pub fn parse_ntfs_min(text: &str) -> Option<u64> {
     for l in text.lines() {
         if let Some(rest) = l.trim().strip_prefix("You might resize at ") {
@@ -387,6 +426,17 @@ pub fn list_disks(rn: &Runner, include_loop: bool, with_min_sizes: bool, only: O
                     p.fstype = t.trim().to_string();
                 }
             }
+            if p.label.is_empty() && !p.fstype.is_empty() {
+                if let Ok(t) = rn.query("blkid", &["-p", "-s", "LABEL", "-o", "value", &p.path]) {
+                    p.label = t.trim().to_string();
+                }
+            }
+            if p.parttype.is_empty() {
+                // low-level probe: works without udev
+                if let Ok(t) = rn.query("blkid", &["-p", "-s", "PART_ENTRY_TYPE", "-o", "value", &p.path]) {
+                    p.parttype = t.trim().to_lowercase();
+                }
+            }
         }
         if d.partitions.iter().any(|p| swaps.contains(&p.path)) {
             d.in_use = true;
@@ -400,6 +450,10 @@ pub fn list_disks(rn: &Runner, include_loop: bool, with_min_sizes: bool, only: O
             for p in &mut d.partitions {
                 if !p.in_use() && p.kind != "extended" {
                     p.min_size = fs_min_size(rn, &p.path, &p.fstype);
+                }
+                if !p.fstype.is_empty() && p.kind != "extended" {
+                    let snap = p.clone();
+                    p.used = fs_used(rn, &snap);
                 }
             }
         }

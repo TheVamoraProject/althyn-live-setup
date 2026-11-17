@@ -118,13 +118,7 @@ pub fn check_tools(cfg: &InstallConfig, plan: &Plan, facts: &Facts) -> Report {
     let mut r = Report::default();
     let mut need: Vec<(&str, &str)> = vec![("sfdisk", "fdisk"), ("wipefs", "util-linux"), ("rsync", "rsync"), ("blkid", "util-linux"), ("chroot", "coreutils")];
     for e in plan.entries.iter().filter(|e| e.format) {
-        match e.fs.unwrap_or(FsType::Ext4) {
-            FsType::Ext4 => need.push(("mkfs.ext4", "e2fsprogs")),
-            FsType::Btrfs => need.push(("mkfs.btrfs", "btrfs-progs")),
-            FsType::Xfs => need.push(("mkfs.xfs", "xfsprogs")),
-            FsType::Vfat => need.push(("mkfs.fat", "dosfstools")),
-            FsType::Swap => need.push(("mkswap", "util-linux")),
-        }
+        need.push(e.fs.unwrap_or(FsType::Ext4).tool());
     }
     if plan.entries.iter().any(|e| e.crypt.is_some()) {
         need.push(("cryptsetup", "cryptsetup"));
@@ -329,8 +323,9 @@ mod tests {
             disk: Some("/dev/sda".into()),
             new_table: None,
             shrink: None,
-            create: vec![NewPart { role: Role::Root, start: MIB, size: 30 * GIB }],
-            entries: vec![Entry { src: Src::New(0), mountpoint: Some("/".into()), fs: Some(FsType::Ext4), format: true, existing_fstype: String::new(), crypt: None }],
+            delete: vec![], extra: Default::default(),
+            create: vec![NewPart::new(Role::Root, MIB, 30 * GIB)],
+            entries: vec![Entry { src: Src::New(0), mountpoint: Some("/".into()), fs: Some(FsType::Ext4), format: true, existing_fstype: String::new(), crypt: None, label: None }],
             boot,
             swap_size: 0,
             swap_skipped: false,

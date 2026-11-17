@@ -18,6 +18,8 @@ pub mod qobject {
         #[qinvokable] fn finish_setup(self: Pin<&mut WelcomeController>);
         #[qinvokable] fn os_name(self: &WelcomeController) -> QString;
         #[qinvokable] fn launch_installer(self: Pin<&mut WelcomeController>);
+        /// True when the process was started with this command-line flag (e.g. `--install`).
+        #[qinvokable] fn has_flag(self: &WelcomeController, flag: QString) -> bool;
         #[qinvokable] fn system_locale(self: &WelcomeController) -> QString;
 
         /// Returns the full locale code for the current system, e.g. "en_US.UTF-8".
@@ -85,6 +87,11 @@ impl qobject::WelcomeController {
     /// The installer is built into this app; QML shows the install pages.
     /// Kept as a no-op for compatibility with older QML.
     pub fn launch_installer(self: Pin<&mut Self>) {}
+
+    pub fn has_flag(&self, flag: QString) -> bool {
+        let f = flag.to_string();
+        std::env::args().skip(1).any(|a| a == f)
+    }
 
     pub fn boot_mode(&self) -> QString {
         QString::from(althyn_live_setup::installer::sys::boot_mode())

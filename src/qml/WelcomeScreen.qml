@@ -30,7 +30,15 @@ Window {
             try { info = JSON.parse(controller.oem_info_json()) } catch (e) {}
             installFlow.oemSession = info.session || "vamora"
             oemStartTimer.start()
+        } else if (controller.has_flag("--install")) {
+            // `althyn-setup --install`: skip the welcome pages, open the installer.
+            directInstallTimer.start()
         }
+    }
+    Timer {
+        id: directInstallTimer
+        interval: 700; repeat: false
+        onTriggered: { root.hasStarted = true; root.selectedChoice = "install"; root.currentPage = 6 }
     }
     Timer {
         id: oemStartTimer

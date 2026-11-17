@@ -1,7 +1,7 @@
 //! `althyn-setup`
 //!
 //! * no arguments: the Qt welcome + installer UI (needs the `ui` feature);
-//! * `--probe`, `--plan`, `--install`, `--oem-finish`: root-helper modes used by
+//! * `--probe`, `--plan`, `--run-install`, `--oem-finish`: root-helper modes used by
 //!   the UI (JSON in on stdin, JSON lines out on stdout). They need no Qt.
 
 use althyn_live_setup::installer::config::{InstallConfig, OemFinishConfig};
@@ -16,18 +16,19 @@ mod tasks;
 #[cfg(feature = "ui")]
 mod welcome_bridge;
 
-const USAGE: &str = "althyn-setup [--probe | --plan | --install | --oem-finish] [--dry-run]
+const USAGE: &str = "althyn-setup [--install | --probe | --plan | --run-install | --oem-finish] [--dry-run]
 
-  (no arguments)   start the setup UI
+  (no arguments)   start the setup UI (welcome pages first)
+  --install        start the setup UI directly on the installer page
   --probe          print disks and system facts as JSON (run as root for shrink limits)
   --plan           read an install config (JSON) on stdin, print the partition plan
-  --install        read an install config (JSON) on stdin and install; progress as JSON lines
+  --run-install    read an install config (JSON) on stdin and install; progress as JSON lines
   --oem-finish     read OEM first-boot settings (JSON) on stdin and apply them
   --net-status     print Ethernet/Wi-Fi status and connectivity as JSON
   --wifi-list      scan and print Wi-Fi networks as JSON
   --wifi-connect   read {\"ssid\",\"psk\"} (JSON) on stdin and join that network
   --cleanup        release mounts and encrypted mappings left by a failed install
-  --dry-run        with --install/--oem-finish: log every command, change nothing
+  --dry-run        with --run-install/--oem-finish: log every command, change nothing
 ";
 
 fn read_stdin() -> String {
@@ -80,7 +81,7 @@ fn helper_cli(args: &[String]) -> Option<i32> {
         println!("{}", probe::plan_json(&rn, &read_stdin()));
         return Some(0);
     }
-    if has("--install") {
+    if has("--run-install") {
         let em = Arc::new(Emitter::stdout());
         em.set_log_file(jobs::LOG_PATH);
         let cfg: InstallConfig = match serde_json::from_str(&read_stdin()) {

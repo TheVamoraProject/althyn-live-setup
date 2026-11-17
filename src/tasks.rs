@@ -1,5 +1,5 @@
 //! UI-side background tasks: run the root helper (`althyn-setup --probe|--plan|
-//! --install|--oem-finish`) and let QML poll its JSON-line output.
+//! --run-install|--oem-finish`) and let QML poll its JSON-line output.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -55,7 +55,7 @@ pub fn start(kind: &str, stdin: String) {
     let (flag, needs_root) = match kind {
         "probe" => ("--probe", false),
         "plan" => ("--plan", false),
-        "install" => ("--install", true),
+        "install" => ("--run-install", true),
         "oem_finish" => ("--oem-finish", true),
         "net_status" => ("--net-status", false),
         "wifi_list" => ("--wifi-list", false),

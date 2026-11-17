@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import Qt5Compat.GraphicalEffects
+import "PartModel.js" as PM
 
 // Installer / OEM-setup pages. This is ONE page of the welcome card (same
 // wallpaper, same frosted card, same arrow pill): WelcomeScreen drives it with
@@ -50,7 +51,6 @@ Item {
     property bool   swapHibernate: false
     property string alongsideChoice: ""        // "part:/dev/sda2" | "free:12345"
     property real   alongsideGiB: 30
-    property var    manualRows: []
     property string kbLayout: "us"
     property string kbVariant: ""
     property string timezone: "UTC"
@@ -134,7 +134,7 @@ Item {
         if (kind === "install" && probe === null && !probing) startProbe()
     }
     onKindChanged: pageIndex = 0
-    onPageIdChanged: if (pageId === "network") refreshNet()
+    onPageIdChanged: { if (pageId === "network") refreshNet(); if (pageId === "options" && method === "manual") { edBuildAll(); edOpen = true } }
 
     function refreshNet() {
         controller.start_task("net_status", "")
@@ -152,7 +152,7 @@ Item {
         pkgGroups = a
     }
     readonly property var fsCycle: ["ext4", "btrfs", "xfs"]
-    readonly property bool anyManualEncrypt: manualRows.some(function (r) { return r.encrypt })
+    readonly property bool anyManualEncrypt: edAnyEncrypt()
     readonly property bool needPass: method === "manual" ? anyManualEncrypt : encryptEnabled
 
     function filterTz(q) {
@@ -182,21 +182,109 @@ Item {
     function usableDisks() { return disks().filter(function (d) { return !d.is_live_medium }) }
 
     function alongsideOptions() {
-        var d = currentDisk(), out = []
+        var d = currentDisk(), out = [], usedFree = {}
         if (!d || !d.table) return out
         var minGive = 12 * gib
         d.partitions.forEach(function (p) {
-            if (p.min_size && p.mountpoints.length === 0 && p.kind === "primary" &&
-                ["ext2", "ext3", "ext4", "ntfs"].indexOf(p.fstype) >= 0) {
+            if (shrinkReason(d, p) === "") {
                 var keep = p.min_size + Math.max(p.min_size / 10, 512 * 1024 * 1024)
                 var maxGive = Math.floor((p.size - keep) / gib) * gib
-                if (maxGive >= minGive)
-                    out.push({ key: "part:" + p.path, text: "Shrink " + p.path, sub: p.fstype + ", " + gibText(p.size), min: minGive, max: maxGive })
+                // free space right after this partition can be taken together with the shrunk part
+                var fk = "", fsz = 0
+                d.free.forEach(function (f) {
+                    if (f.start >= p.end && f.start - p.end <= 16 * 1048576 && f.size >= 64 * 1048576) { fk = "free:" + f.start; fsz = f.size; usedFree[fk] = true }
+                })
+                out.push({ key: "part:" + p.path, text: "Shrink " + p.path, sub: p.fstype + ", " + gibText(p.size), min: minGive, max: maxGive + fsz,
+                           start: p.start, size: p.size, freeKey: fk, freeSize: fsz,
+                           label: (p.os && p.os.name ? p.os.name : p.path.replace("/dev/", "")) })
             }
         })
         d.free.forEach(function (f) {
-            if (f.size >= minGive)
-                out.push({ key: "free:" + f.start, text: "Use free space", sub: gibText(f.size), min: f.size, max: f.size })
+            var k = "free:" + f.start
+            if (f.size >= minGive && !usedFree[k])
+                out.push({ key: k, text: "Use free space", sub: gibText(f.size), min: minGive, max: f.size, start: f.start, size: f.size, freeKey: "", freeSize: 0, label: "Free space" })
+        })
+        return out
+    }
+
+    function shrinkReason(d, p) {
+        if (p.mountpoints.length > 0) return "It is in use right now."
+        if (d.table === "msdos" && p.kind !== "primary") return "Only primary partitions can be shrunk on an MBR disk."
+        var fs = (p.fstype || "").toLowerCase()
+        if (fs === "bitlocker") return "BitLocker is on. Turn it off in Windows first."
+        if (fs === "apfs" || fs === "hfsplus" || fs === "hfs") return "macOS volumes must be shrunk from macOS (Disk Utility), then come back."
+        if (["ext2", "ext3", "ext4", "ntfs"].indexOf(fs) < 0) return fs ? "A " + fs + " filesystem cannot be shrunk here (supported: ext4, NTFS)." : "This partition cannot be shrunk."
+        if (!p.min_size) return fs === "ntfs" ? "Windows is hibernated or was not shut down cleanly. Start Windows, turn off Fast Startup, shut down fully, then try again." : "The filesystem is not clean, so its minimum size is unknown."
+        var keep = p.min_size + Math.max(p.min_size / 10, 512 * 1024 * 1024)
+        if (Math.floor((p.size - keep) / gib) * gib < 12 * gib) return "There is not enough free room inside it (12 GiB needed)."
+        return ""
+    }
+    function osFamily(p) { return p.os ? p.os.family : "data" }
+    function osLabel(p) {
+        if (p.os && p.os.name) return p.os.name
+        return p.fstype ? p.fstype : "Unknown"
+    }
+    function famColor(f) {
+        if (f === "windows") return "#3b82f6"
+        if (f === "macos") return "#a1a1aa"
+        if (f === "linux") return "#f59e0b"
+        if (f === "swap") return "#14b8a6"
+        return "#78716c"
+    }
+    // Segments of the disk bar, in disk order, with a display weight that keeps tiny partitions visible.
+    function alongBar() {
+        var d = currentDisk(), segs = []
+        if (!d || !d.table) return segs
+        var opts = alongsideOptions(), ok = {}, groupOf = {}
+        opts.forEach(function (o) { ok[o.key] = o; if (o.freeKey) groupOf[o.freeKey] = o.key })
+        d.partitions.forEach(function (p) {
+            if (p.kind === "extended") return
+            var o = ok["part:" + p.path]
+            segs.push({ key: "part:" + p.path, kind: "part", start: p.start, size: p.size, title: osLabel(p), fam: osFamily(p), isOs: !!(p.os && p.os.is_os),
+                        dev: p.path.replace("/dev/", ""), fstype: p.fstype, canUse: !!o, groupKey: "part:" + p.path, reason: o ? "" : shrinkReason(d, p) })
+        })
+        d.free.forEach(function (f) {
+            if (f.size < 64 * 1048576) return
+            var fk = "free:" + f.start, o = ok[fk] || ok[groupOf[fk]]
+            segs.push({ key: fk, kind: "free", start: f.start, size: f.size, title: "Free space", fam: "free", isOs: false, dev: "", fstype: "",
+                        canUse: !!o, groupKey: groupOf[fk] ? groupOf[fk] : fk, reason: o ? "" : "Too small (12 GiB needed)." })
+        })
+        segs.sort(function (a, b) { return a.start - b.start })
+        var tot = 0
+        segs.forEach(function (s) { s.w = Math.max(s.size / d.size, 0.05); tot += s.w })
+        var cum = 0
+        segs.forEach(function (s) { s.fx = cum / tot; s.fw = s.w / tot; cum += s.w })
+        return segs
+    }
+    // Default target: free space if there is some (the biggest; the last one on a tie),
+    // otherwise the last shrinkable OS partition on the disk.
+    function alongDefault() {
+        var o = alongsideOptions()
+        if (o.length === 0) { alongsideChoice = ""; return }
+        for (var i = 0; i < o.length; ++i) if (o[i].key === alongsideChoice) return
+        var best = null, bestScore = -1
+        o.forEach(function (x) {
+            var sc = x.key.indexOf("free:") === 0 ? x.size : (x.freeSize >= x.min ? x.freeSize : -1)
+            if (sc > bestScore || (sc === bestScore && best && x.start > best.start)) { best = x; bestScore = sc }
+        })
+        if (bestScore < 0) { best = o[0]; o.forEach(function (x) { if (x.start > best.start) best = x }) }
+        pickAlongside(best, bestScore >= 0)
+    }
+    function pickAlongside(o, preferFree) {
+        alongsideChoice = o.key
+        alongNote = ""
+        if (o.key.indexOf("free:") === 0) { alongsideGiB = o.max / gib; return }          // free space: all of it
+        if (preferFree && o.freeSize >= o.min) { alongsideGiB = o.freeSize / gib; return } // the free space next to it
+        // one OS, nothing free: half of what it can give (like Ubuntu's installer), user drags from there
+        var g = Math.round(o.max / 2 / gib) * gib
+        alongsideGiB = Math.max(o.min, Math.min(o.max, g)) / gib
+    }
+    property string alongNote: ""
+    function alongDetected() {
+        var d = currentDisk(), out = []
+        if (!d) return out
+        d.partitions.forEach(function (p) {
+            if (p.os && p.os.is_os) out.push({ fam: p.os.family, text: p.os.name, dev: p.path.replace("/dev/", ""), size: p.size })
         })
         return out
     }
@@ -207,15 +295,110 @@ Item {
         return null
     }
 
-    function buildManualRows() {
-        var rows = []
+    // ── partition editor (GParted-style: a list of pending operations per disk) ──
+    // All logic lives in PartModel.js; here only the state the UI binds to.
+    property var    edOps: ({})            // disk path -> [operation]
+    property var    edClip: null           // copied partition { path, name, size, fs, used }
+    property string edSelKey: ""
+    property bool   edOpen: false
+    property var    edLayouts: []          // [{ disk, L, ops, error }]
+    property var    edRowList: []
+    property var    edBarList: []
+    property real   edBarW: 900
+    property string edMsg: ""
+    readonly property real mibB: 1048576
+
+    function edEfi() { return !!(probe && probe.system.efi) }
+    function edBuildAll() {
+        var out = []
         disks().forEach(function (d) {
             if (d.is_live_medium) return
-            d.partitions.forEach(function (p) {
-                rows.push({ device: p.path, mountpoint: "", format: false, fs: "ext4", encrypt: false, size: p.size, fstype: p.fstype || "-", busy: p.mountpoints.length > 0 })
-            })
+            var ops = edOps[d.path] ? edOps[d.path] : []
+            var r = PM.build(d, ops, { efi: edEfi() })
+            out.push({ disk: d, L: r.L, ops: ops.length, error: r.error })
         })
-        manualRows = rows
+        edLayouts = out
+        edViewRefresh()
+    }
+    function edLayoutOf(path) {
+        for (var i = 0; i < edLayouts.length; ++i) if (edLayouts[i].disk.path === path) return edLayouts[i]
+        return null
+    }
+    function edCur() { return edLayoutOf(diskPath) }
+    function edKeyOf(it) { return it.part ? "p:" + it.part.ref : "f:" + it.free.start + ":" + it.free.ctx }
+    function edViewRefresh() {
+        var x = edCur()
+        if (!x) { edRowList = []; edBarList = []; return }
+        edRowList = PM.rows(x.L, x.disk.size)
+        edBarList = PM.barItems(x.L, x.disk.size, edBarW)
+        var found = edRowList.some(function (it) { return edKeyOf(it) === edSelKey })
+        if (!found) {
+            var f = edRowList.filter(function (it) { return it.free && it.depth === 0 })
+            edSelKey = f.length ? edKeyOf(f[0]) : (edRowList.length ? edKeyOf(edRowList[0]) : "")
+        }
+    }
+    onEdBarWChanged: edViewRefresh()
+    onDiskPathChanged: { edBuildAll() }
+    function edSelItem() {
+        for (var i = 0; i < edRowList.length; ++i) if (edKeyOf(edRowList[i]) === edSelKey) return edRowList[i]
+        return null
+    }
+    function edActions() {
+        var x = edCur(), s = edSelItem()
+        return PM.actions(x ? x.L : null, s, edClip, {})
+    }
+    function edOpCount() { var x = edCur(); return x ? x.ops : 0 }
+    function edOtherDirty() {
+        for (var k in edOps) if (k !== diskPath && edOps[k].length > 0) return k
+        return ""
+    }
+    // Add one operation. Returns "" or the reason it is not possible.
+    function edPush(op) {
+        var d = currentDisk()
+        if (!d) return "Choose a disk."
+        var other = edOtherDirty()
+        if (other !== "") return "Clear the pending operations on " + other + " first: one disk at a time."
+        var ops = (edOps[d.path] ? edOps[d.path] : []).concat([op])
+        var r = PM.build(d, ops, { efi: edEfi() })
+        if (r.error) return r.error
+        var n = {}
+        for (var k in edOps) n[k] = edOps[k]
+        n[d.path] = ops
+        edOps = n
+        edBuildAll()
+        return ""
+    }
+    function edUndo() {
+        var d = currentDisk(); if (!d || !edOps[d.path] || edOps[d.path].length === 0) return
+        edUndoTo(edOps[d.path].length - 1)
+    }
+    function edUndoTo(count) {
+        var d = currentDisk(); if (!d) return
+        var n = {}
+        for (var k in edOps) n[k] = edOps[k]
+        n[d.path] = (edOps[d.path] ? edOps[d.path] : []).slice(0, count)
+        edOps = n
+        edBuildAll()
+    }
+    function edClear() { edUndoTo(0) }
+    function edReset() { edOps = ({}); edSelKey = ""; edClip = null; edBuildAll() }
+
+    function edMounts() {
+        var out = []
+        edLayouts.forEach(function (x) { if (x.ops >= 0) x.L.parts.forEach(function (p) { if (p.mp !== "") out.push({ mp: p.mp, enc: p.enc }) }) })
+        return out
+    }
+    function edAnyEncrypt() { return edMounts().some(function (m) { return m.enc }) }
+    function edIssues() {
+        var list = PM.issues(edLayouts, { efi: edEfi() })
+        if (edAnyEncrypt() && (encPass.length < 8 || encPass !== encPass2))
+            list.push("Encrypted partitions: type a passphrase (8+ characters, twice).")
+        return list
+    }
+    function edJson() { return PM.toConfig(edLayouts) }
+    function edPending() {
+        var d = currentDisk(); if (!d) return []
+        return (edOps[d.path] ? edOps[d.path] : []).map(function (o) { return PM.describe(o, d) })
     }
 
     function partitioningJson() {
@@ -223,17 +406,16 @@ Item {
         if (method === "alongside") {
             var o = selectedAlongside()
             if (!o) return { mode: "alongside", disk: diskPath, size_bytes: 0 }
-            var sz = o.key.indexOf("free:") === 0 ? 0 : Math.round(alongsideGiB) * gib
-            return o.key.indexOf("part:") === 0
-                ? { mode: "alongside", disk: diskPath, partition: o.key.substring(5), size_bytes: sz }
-                : { mode: "alongside", disk: diskPath, free_start: parseInt(o.key.substring(5)), size_bytes: sz }
+            var sz = Math.round(alongsideGiB) * gib
+            if (o.freeSize > 0 && Math.abs(alongsideGiB * gib - o.freeSize) < 0.75 * gib) sz = o.freeSize
+            if (sz >= o.max - 0.5 * gib) sz = o.max
+            if (o.key.indexOf("free:") === 0)
+                return { mode: "alongside", disk: diskPath, free_start: parseInt(o.key.substring(5)), size_bytes: sz >= o.max ? 0 : sz }
+            var r = { mode: "alongside", disk: diskPath, partition: o.key.substring(5), size_bytes: sz }
+            if (o.freeKey) r.free_start = parseInt(o.freeKey.substring(5))
+            return r
         }
-        var entries = []
-        manualRows.forEach(function (r) {
-            if (r.mountpoint !== "" || r.format)
-                entries.push({ device: r.device, mountpoint: r.mountpoint, format: r.format, fs: r.format && r.mountpoint !== "swap" && r.mountpoint !== "/boot/efi" ? r.fs : null, encrypt: r.encrypt })
-        })
-        return { mode: "manual", entries: entries }
+        return edJson()
     }
 
     function configJson() {
@@ -288,7 +470,7 @@ Item {
                 probe = e
                 var u = usableDisks()
                 if (u.length > 0 && diskPath === "") diskPath = u[0].path
-                buildManualRows()
+                edReset()
             } else probeError = e.error || "probing failed"
         } else if (task === "plan") {
             if (e.ok) planResult = e; else planError = e.error || "invalid choice"
@@ -613,7 +795,7 @@ Item {
                     title: modelData.path
                     subtitle: flow.gibText(modelData.size) + (modelData.model ? "  " + modelData.model : "")
                     sel: flow.diskPath === modelData.path
-                    onClicked: { flow.diskPath = modelData.path; flow.alongsideChoice = "" }
+                    onClicked: { flow.diskPath = modelData.path; flow.alongsideChoice = ""; flow.alongNote = "" }
                 }
             }
             Text { id: methodHead; anchors.top: sysInfo.bottom; anchors.topMargin: 14; x: parent.width / 2 + 16
@@ -625,7 +807,7 @@ Item {
                 spacing: 3
                 PickRow { icon: "eraser"; title: "Erase disk"; subtitle: "recommended"; sel: flow.method === "erase"; onClicked: flow.method = "erase" }
                 PickRow { icon: "columns-2"; title: "Install alongside"; subtitle: "keep other systems"; sel: flow.method === "alongside"; onClicked: flow.method = "alongside" }
-                PickRow { icon: "sliders-horizontal"; title: "Manual"; subtitle: "use existing partitions"; sel: flow.method === "manual"; onClicked: flow.method = "manual" }
+                PickRow { icon: "sliders-horizontal"; title: "Manual"; subtitle: "create, delete, format"; sel: flow.method === "manual"; onClicked: flow.method = "manual" }
             }
         }
 
@@ -667,62 +849,185 @@ Item {
 
             // alongside
             Column {
+                id: alongCol
                 visible: flow.method === "alongside"
                 width: parent.width; spacing: 10
+                readonly property var segs: flow.alongBar()
+                readonly property var sel: flow.selectedAlongside()
+                readonly property var detected: flow.alongDetected()
+                Component.onCompleted: flow.alongDefault()
+                onSegsChanged: flow.alongDefault()
+                readonly property var blockRect: {
+                    var o = sel; flow.alongsideGiB; abar.width
+                    if (!o || segs.length === 0) return null
+                    var X = flow.alongsideGiB * flow.gib, left = 0, right = 0
+                    if (o.key.indexOf("part:") === 0) {
+                        var t = rectOf(o.key), f = o.freeKey ? rectOf(o.freeKey) : null
+                        if (!t) return null
+                        right = f ? f.x0 + f.w : t.x0 + t.w
+                        if (f && X <= o.freeSize) left = f.x0 + f.w - X / o.freeSize * f.w
+                        else left = t.x0 + t.w - (X - (f ? o.freeSize : 0)) / t.size * t.w
+                    } else {
+                        var r = rectOf(o.key); if (!r) return null
+                        right = r.x0 + r.w; left = right - X / r.size * r.w
+                    }
+                    return { x: left, w: Math.max(6, right - left) }
+                }
+                function rectOf(key) {
+                    for (var i = 0; i < segs.length; ++i) if (segs[i].key === key) {
+                        var g = segs[i], w = abar.width - 8
+                        return { x0: 4 + g.fx * w, w: Math.max(6, g.fw * w - 3), size: g.size }
+                    }
+                    return null
+                }
+                // pointer x (in disk-bar pixels) -> size of the new block, whose RIGHT edge is fixed
+                function dragTo(px) {
+                    var o = sel; if (!o) return
+                    var X = 0
+                    if (o.key.indexOf("part:") === 0) {
+                        var t = rectOf(o.key), f = o.freeKey ? rectOf(o.freeKey) : null
+                        if (!t) return
+                        if (f && px >= f.x0) X = (f.x0 + f.w - px) / f.w * o.freeSize
+                        else X = o.freeSize + (t.x0 + t.w - px) / t.w * t.size
+                    } else {
+                        var r = rectOf(o.key); if (!r) return
+                        X = (r.x0 + r.w - px) / r.w * r.size
+                    }
+                    X = Math.max(o.min, Math.min(o.max, X))
+                    if (o.freeSize > 0 && Math.abs(X - o.freeSize) < 0.75 * flow.gib && o.freeSize >= o.min) X = o.freeSize   // magnet: exactly the free space
+                    flow.alongsideGiB = X >= o.max - 0.5 * flow.gib ? o.max / flow.gib : (X === o.freeSize ? X / flow.gib : Math.round(X / flow.gib))
+                }
                 Body {
                     width: parent.width
                     visible: flow.alongsideOptions().length === 0
-                    text: "Nothing on this disk can be shrunk or used. It needs an unmounted ext4 or NTFS partition with free space, or at least 12 GiB unallocated."
+                    text: "Nothing on this disk can be shrunk or used. It needs an unmounted ext4 or NTFS partition with room to spare, or at least 12 GiB unallocated."
                 }
-                ListView {
-                    width: parent.width
-                    height: Math.min(contentHeight, 140)
-                    clip: true; spacing: 3
-                    boundsBehavior: Flickable.StopAtBounds
-                    model: flow.alongsideOptions()
-                    onCountChanged: if (count > 0 && flow.alongsideChoice === "") {
-                        flow.alongsideChoice = flow.alongsideOptions()[0].key
-                        flow.alongsideGiB = flow.alongsideOptions()[0].min / flow.gib
-                    }
-                    delegate: PickRow {
-                        title: modelData.text
-                        subtitle: modelData.sub
-                        sel: flow.alongsideChoice === modelData.key
-                        onClicked: { flow.alongsideChoice = modelData.key; flow.alongsideGiB = modelData.min / flow.gib }
-                    }
-                }
-                Item {
-                    width: parent.width; height: 44
-                    visible: flow.selectedAlongside() !== null && flow.selectedAlongside().min !== flow.selectedAlongside().max
-                    Body { id: sliderText; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
-                           text: "Space for the new system: " + Math.round(flow.alongsideGiB) + " GiB" }
-                    Item {
-                        id: slider
-                        anchors.left: sliderText.right; anchors.leftMargin: 18; anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        height: 28
-                        readonly property real lo: flow.selectedAlongside() ? flow.selectedAlongside().min / flow.gib : 12
-                        readonly property real hi: flow.selectedAlongside() ? flow.selectedAlongside().max / flow.gib : 12
-                        readonly property real frac: hi > lo ? (flow.alongsideGiB - lo) / (hi - lo) : 0
-                        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 6; radius: 3; color: flow.hair }
-                        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width * slider.frac; height: 6; radius: 3; color: flow.accent }
-                        Rectangle { x: (parent.width - width) * slider.frac; anchors.verticalCenter: parent.verticalCenter
-                                    width: 22; height: 22; radius: 11; color: flow.dark ? "#f4f4f5" : "white"; border.color: flow.hair; border.width: 1 }
-                        MouseArea {
-                            anchors.fill: parent
-                            function setFrom(mx) {
-                                var f = Math.max(0, Math.min(1, mx / width))
-                                flow.alongsideGiB = Math.round(slider.lo + f * (slider.hi - slider.lo))
+                // detected systems
+                Flow {
+                    width: parent.width; spacing: 8
+                    visible: alongCol.detected.length > 0
+                    Text { text: "Found on this disk"; font.family: "Inter"; font.pixelSize: 13; color: flow.soft; height: 26; verticalAlignment: Text.AlignVCenter }
+                    Repeater {
+                        model: alongCol.detected
+                        Rectangle {
+                            height: 26; radius: 13; width: detRow.implicitWidth + 20
+                            color: Qt.rgba(Qt.color(flow.famColor(modelData.fam)).r, Qt.color(flow.famColor(modelData.fam)).g, Qt.color(flow.famColor(modelData.fam)).b, 0.18)
+                            border.width: 1; border.color: Qt.rgba(Qt.color(flow.famColor(modelData.fam)).r, Qt.color(flow.famColor(modelData.fam)).g, Qt.color(flow.famColor(modelData.fam)).b, 0.6)
+                            Row {
+                                id: detRow; anchors.centerIn: parent; spacing: 6
+                                Rectangle { width: 8; height: 8; radius: 4; color: flow.famColor(modelData.fam); anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: modelData.text + "  ·  " + modelData.dev + "  ·  " + flow.gibText(modelData.size); font.family: "Inter"; font.pixelSize: 12; color: flow.ink; anchors.verticalCenter: parent.verticalCenter }
                             }
-                            onPressed: function (m) { setFrom(m.x) }
-                            onPositionChanged: function (m) { if (pressed) setFrom(m.x) }
                         }
                     }
                 }
-                CheckRow {
-                    width: parent.width
-                    label: "Create a swap partition, sized from your RAM"
-                    checked: flow.swapEnabled; onToggled: flow.swapEnabled = value
+                // the disk
+                Rectangle {
+                    id: abar
+                    width: parent.width; height: 76; radius: 14
+                    color: flow.tile; border.color: flow.hair; border.width: 1
+                    visible: alongCol.segs.length > 0
+                    Repeater {
+                        model: alongCol.segs
+                        Item {
+                            id: seg
+                            readonly property var s: modelData
+                            readonly property bool inGroup: flow.alongsideChoice !== "" && s.groupKey === flow.alongsideChoice
+                            readonly property var o: inGroup ? alongCol.sel : null
+                            readonly property bool selPart: o !== null && o.key.indexOf("part:") === 0
+                            readonly property real segW: Math.max(6, s.fw * (abar.width - 8) - 3)
+                            readonly property real xb: inGroup ? flow.alongsideGiB * flow.gib : 0
+                            readonly property real fsz: o ? o.freeSize : 0
+                            readonly property real blkT: selPart ? Math.max(0, xb - fsz) : 0
+                            readonly property real blk: !inGroup ? 0 : (s.kind === "part" ? blkT : Math.min(xb, s.size))
+                            readonly property real newFrac: Math.min(1, blk / s.size)
+                            x: 4 + s.fx * (abar.width - 8); y: 4; width: segW; height: abar.height - 8
+                            readonly property color fc: Qt.color(flow.famColor(s.fam === "free" ? "data" : s.fam))
+                            // existing system (kept part)
+                            Rectangle {
+                                width: seg.segW * (1 - seg.newFrac); height: parent.height; radius: 9
+                                color: s.fam === "free" ? "transparent" : Qt.rgba(seg.fc.r, seg.fc.g, seg.fc.b, s.canUse || s.isOs ? 0.28 : 0.14)
+                                border.width: 1
+                                border.color: s.fam === "free" ? flow.hair : Qt.rgba(seg.fc.r, seg.fc.g, seg.fc.b, 0.75)
+                                opacity: s.canUse || seg.inGroup ? 1 : 0.6
+                                visible: width > 2
+                                Column {
+                                    anchors.centerIn: parent; width: parent.width - 8; visible: parent.width > 56
+                                    Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: s.title
+                                           font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Medium; color: flow.ink }
+                                    Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                                           text: flow.gibText(s.size * (1 - seg.newFrac)); font.family: "Inter"; font.pixelSize: 11; color: flow.soft }
+                                }
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: seg.inGroup ? Qt.SizeHorCursor : (s.canUse ? Qt.PointingHandCursor : Qt.ForbiddenCursor)
+                                onPressed: function (m) {
+                                    if (seg.inGroup) { alongCol.dragTo(mapToItem(abar, m.x, m.y).x); return }
+                                    var o = null
+                                    flow.alongsideOptions().forEach(function (x) { if (x.key === s.groupKey) o = x })
+                                    if (o) flow.pickAlongside(o, s.kind === "free")
+                                    else flow.alongNote = (s.dev ? s.dev + ": " : "") + s.reason
+                                }
+                                onPositionChanged: function (m) { if (pressed && seg.inGroup) alongCol.dragTo(mapToItem(abar, m.x, m.y).x) }
+                            }
+                        }
+                    }
+                    // ONE block for everything VamoraOS gets (free space and shrunk slice together)
+                    Rectangle {
+                        id: nblock
+                        readonly property var r: alongCol.blockRect
+                        visible: r !== null
+                        x: r ? r.x : 0; y: 4; width: r ? r.w : 0; height: abar.height - 8; radius: 9
+                        color: flow.accent
+                        Column {
+                            anchors.centerIn: parent; width: parent.width - 16; visible: parent.width > 80
+                            Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: "VamoraOS"
+                                   font.family: "Inter"; font.pixelSize: 12; font.weight: Font.SemiBold; color: flow.invInk }
+                            Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: flow.gibText(flow.alongsideGiB * flow.gib)
+                                   font.family: "Inter"; font.pixelSize: 11; color: flow.invInk; opacity: 0.85 }
+                        }
+                        Rectangle {
+                            visible: alongCol.sel !== null && alongCol.sel.min !== alongCol.sel.max
+                            x: -width / 2; anchors.verticalCenter: parent.verticalCenter
+                            width: 10; height: parent.height - 6; radius: 5
+                            color: flow.dark ? "#f4f4f5" : "white"; border.color: flow.hair; border.width: 1
+                            Rectangle { anchors.centerIn: parent; width: 2; height: 18; radius: 1; color: flow.soft }
+                        }
+                    }
+                }
+                // numbers + fine control
+                Item {
+                    width: parent.width; height: 40
+                    visible: alongCol.sel !== null
+                    Text {
+                        id: alongInfo
+                        width: parent.width - 120; wrapMode: Text.WordWrap
+                        anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                        font.family: "Inter"; font.pixelSize: 13; color: flow.ink
+                        readonly property var o: alongCol.sel
+                        text: !o ? "" : o.key.indexOf("part:") === 0
+                            ? "VamoraOS gets " + flow.gibText(flow.alongsideGiB * flow.gib) + (o.freeSize > 0 && flow.alongsideGiB * flow.gib > o.freeSize + 1048576 ? " (" + flow.gibText(o.freeSize) + " free + " + flow.gibText(flow.alongsideGiB * flow.gib - o.freeSize) + " from " + o.label + ")" : "")
+                              + ".  " + o.label + " keeps " + flow.gibText(o.size - Math.max(0, flow.alongsideGiB * flow.gib - o.freeSize)) + "."
+                            : "VamoraOS gets " + flow.gibText(flow.alongsideGiB * flow.gib) + " of the free space."
+                    }
+                    Row {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 6
+                        visible: alongCol.sel !== null && alongCol.sel.min !== alongCol.sel.max
+                        Chip { label: "−5"; onClicked: flow.alongsideGiB = Math.max(alongCol.sel.min / flow.gib, Math.round(flow.alongsideGiB) - 5) }
+                        Chip { label: "+5"; onClicked: flow.alongsideGiB = Math.min(alongCol.sel.max / flow.gib, Math.round(flow.alongsideGiB) + 5) }
+                    }
+                }
+                Row {
+                    visible: flow.alongNote !== ""
+                    spacing: 6; width: parent.width
+                    Icon { name: "info"; size: 14; color: flow.danger; anchors.top: parent.top; anchors.topMargin: 2 }
+                    Text { text: flow.alongNote; width: parent.width - 22; wrapMode: Text.WordWrap; font.family: "Inter"; font.pixelSize: 12; color: flow.danger }
+                }
+                Body {
+                    width: parent.width; font.pixelSize: 12; color: flow.soft
+                    visible: alongCol.sel !== null && alongCol.sel.key.indexOf("part:") === 0
+                    text: "Back up important files first. The partition is checked and resized in place; Windows may run a disk check on its next start."
                 }
             }
 
@@ -755,82 +1060,43 @@ Item {
             }
             }
 
-            // manual
+            // manual: summary (the editor itself is a window, see `pe`)
             Item {
-                visible: flow.method === "manual"
+                id: editor
+                visible: flow.method === "manual" && flow.pageId === "options"
                 anchors.fill: parent
-                Body {
-                    id: manualHint
-                    width: parent.width
-                    font.pixelSize: 13; color: flow.soft
-                    text: "Pick a mount point for each partition you want to use. The root partition (/) must be formatted. Create or resize partitions beforehand with a partition editor."
-                }
-                Row {
-                    id: manualPass
-                    visible: flow.anyManualEncrypt
-                    anchors.top: manualHint.bottom; anchors.topMargin: 6
-                    spacing: 8
-                    Field { width: 260; icon: "lock"; placeholderText: "Encryption passphrase"; echoMode: TextInput.Password; onTextChanged: flow.encPass = text }
-                    Field { width: 260; icon: "lock"; placeholderText: "Repeat passphrase"; echoMode: TextInput.Password; onTextChanged: flow.encPass2 = text }
-                }
-                ListView {
-                    anchors.top: flow.anyManualEncrypt ? manualPass.bottom : manualHint.bottom; anchors.topMargin: 8
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    clip: true; spacing: 3
-                    boundsBehavior: Flickable.StopAtBounds
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                    model: flow.manualRows.length
-                    delegate: Rectangle {
-                        id: mrow
-                        width: ListView.view.width
-                        height: 50; radius: 25
-                        color: "transparent"
-                        border.color: flow.hair; border.width: 1
-                        property var row: flow.manualRows[index]
-                        readonly property var mps: ["", "/", "/boot/efi", "/boot", "/home", "swap"]
-                        Icon { id: mrowIcon; name: "hard-drive"; size: 18; color: flow.soft; anchors.left: parent.left; anchors.leftMargin: 18; anchors.verticalCenter: parent.verticalCenter }
+                readonly property var issues: flow.edIssues()
+                readonly property var pend: flow.edPending()
+                Column {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(parent.width, 560); spacing: 12
+                    Row {
+                        spacing: 10; anchors.horizontalCenter: parent.horizontalCenter
+                        Chip { icon: "sliders-horizontal"; label: "Open partition editor"; on: true; onClicked: flow.edOpen = true }
+                    }
+                    Body {
+                        width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 13; color: flow.soft
+                        text: editor.pend.length === 0 ? "No changes yet. Existing partitions are kept; choose where / goes."
+                                                      : editor.pend.length + " pending operation" + (editor.pend.length === 1 ? "" : "s") + " on " + flow.diskPath.replace("/dev/", "") + ". They are applied when the installation starts."
+                    }
+                    Repeater {
+                        model: flow.edMounts().length ? flow.edLayouts.reduce(function (a, x) { return a.concat(x.L.parts.filter(function (p) { return p.mp !== "" }).map(function (p) { return { d: x.disk.path.replace("/dev/", ""), p: p } })) }, []) : []
                         Text {
-                            anchors.left: mrowIcon.right; anchors.leftMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: mrow.row.device.replace("/dev/", "") + "  " + flow.gibText(mrow.row.size) + "  " + mrow.row.fstype + (mrow.row.busy ? "  in use" : "")
-                            font.family: "Inter"; font.pixelSize: 13; color: flow.ink
-                        }
-                        Row {
-                            anchors.right: parent.right; anchors.rightMargin: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 8
-                            Chip {
-                                dim: mrow.row.busy
-                                on: mrow.row.mountpoint !== ""
-                                label: mrow.row.mountpoint === "" ? "Not used" : mrow.row.mountpoint
-                                onClicked: {
-                                    var r = flow.manualRows.slice()
-                                    r[index].mountpoint = mrow.mps[(mrow.mps.indexOf(r[index].mountpoint) + 1) % mrow.mps.length]
-                                    flow.manualRows = r
-                                }
-                            }
-                            Chip {
-                                dim: mrow.row.busy
-                                on: mrow.row.format
-                                label: "Format"
-                                onClicked: { var r = flow.manualRows.slice(); r[index].format = !r[index].format; if (!r[index].format) r[index].encrypt = false; flow.manualRows = r }
-                            }
-                            Chip {
-                                visible: mrow.row.format && mrow.row.mountpoint !== "" && mrow.row.mountpoint !== "swap"
-                                label: mrow.row.fs
-                                onClicked: { var r = flow.manualRows.slice(); r[index].fs = flow.fsCycle[(flow.fsCycle.indexOf(r[index].fs) + 1) % 3]; flow.manualRows = r }
-                            }
-                            Chip {
-                                icon: "lock"
-                                dim: mrow.row.mountpoint === "/boot" || mrow.row.mountpoint === "/boot/efi" || mrow.row.mountpoint === ""
-                                visible: mrow.row.format
-                                on: mrow.row.encrypt
-                                label: "Encrypt"
-                                onClicked: { var r = flow.manualRows.slice(); r[index].encrypt = !r[index].encrypt; flow.manualRows = r }
-                            }
+                            width: parent.width; horizontalAlignment: Text.AlignHCenter
+                            text: (modelData.p.mp === "/boot/efi" ? "EFI" : modelData.p.mp === "bios_grub" ? "BIOS boot" : modelData.p.mp) + "  →  " + (modelData.p.orig ? modelData.p.name : modelData.d + " new partition") + "  ·  " + PM.sizeText(modelData.p.size) + (modelData.p.fmt ? "  ·  format " + PM.fsName(modelData.p.fs) : "") + (modelData.p.enc ? "  ·  encrypted" : "")
+                            font.family: "Inter"; font.pixelSize: 13; color: flow.ink; elide: Text.ElideRight
                         }
                     }
+                    Repeater {
+                        model: editor.issues
+                        Row {
+                            spacing: 6; anchors.horizontalCenter: parent.horizontalCenter
+                            Icon { name: "info"; size: 13; color: flow.soft; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: modelData; font.family: "Inter"; font.pixelSize: 12; color: flow.soft; width: Math.min(implicitWidth, 520); elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                    }
+                    Field { visible: flow.anyManualEncrypt; anchors.horizontalCenter: parent.horizontalCenter; width: 320; icon: "lock"; placeholderText: "Encryption passphrase"; echoMode: TextInput.Password; onTextChanged: flow.encPass = text }
+                    Field { visible: flow.anyManualEncrypt; anchors.horizontalCenter: parent.horizontalCenter; width: 320; icon: "lock"; placeholderText: "Repeat passphrase"; echoMode: TextInput.Password; onTextChanged: flow.encPass2 = text }
                 }
             }
 
@@ -1064,7 +1330,7 @@ Item {
                 CheckRow {
                     width: parent.width
                     visible: flow.planResult !== null && flow.planResult.erases_disk
-                    label: "I understand that all data on " + flow.diskPath + " will be erased"
+                    label: flow.planResult ? flow.planResult.erase_text : ""
                     checked: flow.eraseConfirmed; onToggled: flow.eraseConfirmed = value
                 }
                 Body {
@@ -1172,6 +1438,584 @@ Item {
             }
         }
     }
+
+    // ── GParted-style partition editor ──────────────────────────────────
+    component NumField: Field {
+        id: nf
+        property int value: 0
+        signal commit(int v)
+        width: 120; height: 38
+        horizontalAlignment: TextInput.AlignRight
+        inputMethodHints: Qt.ImhDigitsOnly
+        validator: IntValidator { bottom: 0; top: 99999999 }
+        property bool typing: false
+        onValueChanged: if (!typing) text = String(value)
+        Component.onCompleted: text = String(value)
+        onTextEdited: typing = true
+        onEditingFinished: { typing = false; commit(parseInt(text) || 0); text = String(value) }
+    }
+
+    // Partitions are shades of the accent colour; the filesystem decides the shade (the table names it too)
+    function fsShade(id) {
+        var i = 0
+        for (var k = 0; k < PM.FS.length; ++k) if (PM.FS[k].id === PM.fsId(id)) i = k
+        var a = Qt.color(accent), unf = PM.fsId(id) === ""
+        var l = 0.36 + 0.34 * (i / (PM.FS.length - 1))
+        return Qt.hsla(a.hslHue < 0 ? 0 : a.hslHue, unf ? 0.08 : Math.max(0.35, a.hslSaturation), unf ? 0.5 : l, 1)
+    }
+    function onColor(c) { var q = Qt.color(c); return (0.299 * q.r + 0.587 * q.g + 0.114 * q.b) > 0.62 ? "#18181b" : "#ffffff" }
+    function edSelect(key, x, y, right) {
+        edSelKey = key
+        edMsg = ""
+        if (right) pe.openMenu(x, y)
+    }
+
+    component PBlock: Rectangle {
+        id: pb
+        property var it: null
+        readonly property bool isFree: it && !it.part
+        readonly property string fsid: it && it.part ? (it.part.kind === "extended" ? "" : it.part.fs) : ""
+        readonly property color base: isFree ? flow.hair : (it.part.kind === "extended" ? "transparent" : flow.fsShade(fsid))
+        readonly property bool sel: it && flow.edSelKey === flow.edKeyOf(it)
+        property bool kid: false
+        radius: kid ? 6 : 9
+        color: isFree ? (flow.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)) : base
+        border.width: sel ? 2 : (isFree ? 1 : 0)
+        border.color: sel ? flow.ink : flow.hair
+        clip: true
+        Canvas {
+            anchors.fill: parent; anchors.margins: 1
+            visible: pb.isFree
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                var c = getContext("2d"); c.clearRect(0, 0, width, height)
+                c.strokeStyle = flow.dark ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.10)"; c.lineWidth = 1
+                for (var x = -height; x < width; x += 9) { c.beginPath(); c.moveTo(x, height); c.lineTo(x + height, 0); c.stroke() }
+            }
+        }
+        Column {
+            anchors.centerIn: parent; width: parent.width - 8
+            visible: parent.width > 46 && !(it && it.part && it.part.kind === "extended")
+            Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                   text: pb.isFree ? "unallocated" : it.part.name
+                   font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Medium
+                   color: pb.isFree ? flow.ink : flow.onColor(pb.base) }
+            Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+                   text: PM.sizeText(it ? it.size : 0)
+                   font.family: "Inter"; font.pixelSize: 11; opacity: 0.85
+                   color: pb.isFree ? flow.soft : flow.onColor(pb.base) }
+        }
+        MouseArea {
+            anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; cursorShape: Qt.PointingHandCursor
+            visible: !(it && it.part && it.part.kind === "extended")
+            onClicked: function (m) { var p = mapToItem(pe, m.x, m.y); flow.edSelect(flow.edKeyOf(pb.it), p.x, p.y, m.button === Qt.RightButton) }
+            onDoubleClicked: flow.edRun(pb.isFree ? "new" : "resize")
+        }
+    }
+
+    function edFreeSel() { var s = edSelItem(); return s && s.free ? s.free : null }
+    function edPartSel() { var s = edSelItem(); return s && s.part ? s.part : null }
+    function edRun(id) {
+        var s = edSelItem(), x = edCur()
+        if (!s || !x) return
+        edMsg = ""
+        if (id === "new" && s.free) pe.openNew(s.free, false)
+        else if (id === "paste" && s.free && edClip) pe.openNew(s.free, true)
+        else if (id === "delete" && s.part) edMsg = edPush({ t: "delete", ref: s.part.ref })
+        else if (id === "resize" && s.part) pe.openResize(s.part)
+        else if (id === "copy" && s.part) edClip = { path: s.part.path, name: s.part.name, size: s.part.size, fs: s.part.fs, used: s.part.used, label: s.part.label }
+        else if (id === "format" && s.part) pe.openFormat(s.part)
+        else if (id === "label" && s.part) pe.openLabel(s.part)
+        else if (id === "flags" && s.part) pe.dKind = "flags"
+        else if (id === "check" && s.part) edMsg = edPush({ t: "check", ref: s.part.ref })
+        else if (id === "use" && s.part) pe.openUse(s.part)
+        else if (id === "info" && s.part) pe.dKind = "info"
+        else if (id === "table") { pe.dTable = x.disk.table === "gpt" ? "msdos" : "gpt"; pe.dKind = "table"; pe.dErr = "" }
+        else if (id === "undo") edUndo()
+        else if (id === "clear") edClear()
+        pe.menuOn = false
+    }
+    readonly property var edAct: { edLayouts; edSelKey; edClip; return edActions() }
+
+    Item {
+        id: pe
+        parent: flow.Window.window ? flow.Window.window.contentItem : flow
+        anchors.fill: parent
+        z: 1000
+        visible: flow.edOpen && flow.pageId === "options" && flow.method === "manual"
+
+        // dialog + menu state
+        property string dKind: ""
+        property string dRef: ""
+        property real dLo: 0
+        property real dHi: 0
+        property int dPre: 0
+        property int dSize: 1
+        property int dPost: 0
+        property int dMin: 1
+        property int dMax: 1
+        property bool dMove: true
+        property string dPKind: "primary"
+        property var dKinds: ["primary"]
+        property string dFs: "ext4"
+        property string dLabel: ""
+        property string dMp: ""
+        property bool dEnc: false
+        property string dTable: "gpt"
+        property string dErr: ""
+        property bool menuOn: false
+        property real menuX: 0
+        property real menuY: 0
+        readonly property real regionMiB: Math.round((dHi - dLo) / flow.mibB)
+
+        function mib(b) { return Math.round(b / flow.mibB) }
+        function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
+        function mpFs(mp, fs) { return mp === "swap" ? "swap" : mp === "/boot/efi" ? "vfat" : mp === "bios_grub" ? "" : fs }
+        function openNew(free, paste) {
+            var x = flow.edCur(), R = mib(free.size - (free.lo - free.start))
+            dKind = paste ? "paste" : "new"; dRef = ""
+            dLo = free.lo; dHi = free.start + free.size
+            dMove = true; dMin = 1; dMax = R; dPre = 0; dSize = R; dPost = 0
+            dKinds = free.ctx === "logical" ? ["logical"] : (x.L.table === "msdos" && !PM.extended(x.L) ? ["primary", "extended"] : ["primary"])
+            dPKind = dKinds[0]; dFs = "ext4"; dLabel = ""; dMp = ""; dEnc = false; dErr = ""
+            if (paste) {
+                var c = flow.edClip
+                dFs = c.fs; dLabel = c.label || ""
+                dMin = Math.max(1, Math.ceil(c.size / flow.mibB))
+                dSize = Math.min(R, Math.max(dMin, mib(c.size))); dPost = R - dSize
+            } else if (free.ctx === "top" && x.L.table === "gpt" && R > 4096) {
+                dSize = R
+            }
+        }
+        function openResize(p) {
+            var x = flow.edCur(), r = PM.room(x.L, p, x.disk.size)
+            dKind = "resize"; dRef = p.ref; dLo = r.lo; dHi = r.hi
+            var R = mib(r.hi - r.lo)
+            dPre = mib(p.start - r.lo); dSize = mib(p.size); dPost = R - dPre - dSize
+            dMove = p.kind === "primary" || (!p.orig && p.kind !== "extended")
+            dMin = 1; dMax = R
+            if (p.kind === "extended") dMin = Math.ceil((r.minEnd - p.start) / flow.mibB)
+            else if (p.orig) {
+                if (!PM.canShrink(p.o.fs)) dMin = mib(p.o.size)
+                else if (PM.needsMin(p.o.fs)) { var fl = PM.shrinkFloor(p); dMin = fl == null ? mib(p.o.size) : Math.ceil(fl / flow.mibB) }
+                if (!PM.canGrow(p.o.fs)) dMax = mib(p.o.size)
+            }
+            dPKind = p.kind; dErr = ""
+        }
+        function openFormat(p) { dKind = "format"; dRef = p.ref; dFs = p.fs === "" ? "ext4" : p.fs; dLabel = ""; dErr = "" }
+        function openLabel(p) { dKind = "label"; dRef = p.ref; dLabel = p.label; dErr = "" }
+        function openUse(p) { dKind = "use"; dRef = p.ref; dMp = p.mp; dEnc = p.enc; dErr = "" }
+        function openMenu(x, y) { menuX = x; menuY = y; menuOn = true }
+        function setPre(v) { if (!dMove) return; dPre = clamp(v, 0, regionMiB - dSize); dPost = regionMiB - dPre - dSize }
+        function setSize(v) { dSize = clamp(v, dMin, Math.min(dMax, regionMiB - dPre)); dPost = regionMiB - dPre - dSize }
+        function setPost(v) { setSize(regionMiB - dPre - clamp(v, 0, regionMiB)) }
+        function setLeft(v) {   // drag the left edge: start moves, end stays
+            if (!dMove) return
+            var e = dPre + dSize
+            var np = clamp(v, Math.max(0, e - dMax), e - dMin)
+            dPre = np; dSize = e - np; dPost = regionMiB - e
+        }
+        function close() { dKind = ""; dErr = "" }
+        function ok() {
+            var err = ""
+            var st = dLo + dPre * flow.mibB, sz = dSize * flow.mibB
+            if (dKind === "new") {
+                err = flow.edPush({ t: "create", kind: dPKind, start: st, size: sz, fs: dPKind === "extended" ? null : mpFs(dMp, dFs), label: dLabel, mp: dMp, enc: dEnc })
+            } else if (dKind === "paste") {
+                err = flow.edPush({ t: "paste", src: flow.edClip.path, kind: dKinds[0], start: st, size: sz })
+            } else if (dKind === "resize") {
+                var p = PM.byRef(flow.edCur().L, dRef)
+                if (p && (st !== p.start || sz !== p.size)) err = flow.edPush({ t: "resize", ref: dRef, start: st, size: sz })
+            } else if (dKind === "format") err = flow.edPush({ t: "format", ref: dRef, fs: dFs, label: dLabel })
+            else if (dKind === "label") err = flow.edPush({ t: "label", ref: dRef, label: dLabel })
+            else if (dKind === "use") err = flow.edPush({ t: "use", ref: dRef, mp: dMp, enc: dEnc })
+            else if (dKind === "table") err = flow.edPush({ t: "table", table: dTable })
+            if (err !== "") { dErr = err; return }
+            close()
+        }
+
+        Rectangle { anchors.fill: parent; color: Qt.rgba(0, 0, 0, flow.dark ? 0.55 : 0.34); MouseArea { anchors.fill: parent } }
+
+        Rectangle {
+            id: win
+            width: Math.min(pe.width - 24, 1240); height: Math.min(pe.height - 24, 820)
+            anchors.centerIn: parent
+            radius: 24
+            color: flow.dark ? Qt.rgba(0.10, 0.10, 0.115, 0.98) : Qt.rgba(0.985, 0.985, 0.99, 0.98)
+            border.color: flow.hair; border.width: 1
+            onWidthChanged: flow.edBarW = Math.max(300, width - 56)
+            Component.onCompleted: flow.edBarW = Math.max(300, width - 56)
+
+            // header: title + devices
+            Item {
+                id: hdr
+                x: 24; y: 16; width: parent.width - 48; height: 40
+                Icon { id: hIc; name: "hard-drive"; size: 20; color: flow.ink; anchors.verticalCenter: parent.verticalCenter }
+                Text { id: hT; x: 30; anchors.verticalCenter: parent.verticalCenter; text: "Partition editor"; font.family: "Inter"; font.pixelSize: 17; font.weight: Font.SemiBold; color: flow.ink }
+                Row {
+                    anchors.left: hT.right; anchors.leftMargin: 20; anchors.verticalCenter: parent.verticalCenter; spacing: 6
+                    Repeater {
+                        model: flow.usableDisks()
+                        Chip { icon: "hard-drive"; label: modelData.path.replace("/dev/", "") + "  " + flow.gibText(modelData.size); on: flow.diskPath === modelData.path; onClicked: flow.diskPath = modelData.path }
+                    }
+                }
+                Text {
+                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                    readonly property var x0: flow.edCur()
+                    text: x0 ? (x0.L.table ? (x0.L.table === "gpt" ? "GPT" : "MBR") : "no partition table") + (x0.disk.model ? "  ·  " + x0.disk.model : "") : ""
+                    font.family: "Inter"; font.pixelSize: 12; color: flow.soft
+                }
+            }
+
+            // toolbar
+            Flow {
+                id: tbar
+                x: 24; y: hdr.y + hdr.height + 8; width: parent.width - 48; spacing: 6
+                Chip { icon: "plus"; label: "New"; dim: !flow.edAct.new; onClicked: flow.edRun("new") }
+                Chip { icon: "trash-2"; label: "Delete"; dim: !flow.edAct.del; onClicked: flow.edRun("delete") }
+                Chip { icon: "arrow-left-right"; label: "Resize/Move"; dim: !flow.edAct.resize; onClicked: flow.edRun("resize") }
+                Chip { icon: "copy"; label: "Copy"; dim: !flow.edAct.copy; onClicked: flow.edRun("copy") }
+                Chip { icon: "clipboard-paste"; label: "Paste"; dim: !flow.edAct.paste; onClicked: flow.edRun("paste") }
+                Chip { icon: "eraser"; label: "Format to"; dim: !flow.edAct.format; onClicked: flow.edRun("format") }
+                Chip { icon: "tag"; label: "Label"; dim: !flow.edAct.label; onClicked: flow.edRun("label") }
+                Chip { icon: "flag"; label: "Flags"; dim: !flow.edAct.flags; onClicked: flow.edRun("flags") }
+                Chip { icon: "circle-check"; label: "Check"; dim: !flow.edAct.check; onClicked: flow.edRun("check") }
+                Chip { icon: "layers"; label: "Use as"; dim: !flow.edAct.use; onClicked: flow.edRun("use") }
+                Chip { icon: "table-2"; label: "New table"; onClicked: flow.edRun("table") }
+                Chip { icon: "undo-2"; label: "Undo"; dim: flow.edOpCount() === 0; onClicked: flow.edRun("undo") }
+                Chip { icon: "rotate-ccw"; label: "Clear all"; dim: flow.edOpCount() === 0; onClicked: flow.edRun("clear") }
+            }
+
+            // graphical disk bar
+            Rectangle {
+                id: dbar
+                x: 24; y: tbar.y + tbar.height + 12; width: parent.width - 48; height: 84; radius: 14
+                color: flow.tile; border.color: flow.hair; border.width: 1
+                Item {
+                    x: 2; y: 4; width: parent.width - 4; height: parent.height - 8
+                    Repeater {
+                        model: flow.edBarList
+                        Item {
+                            readonly property var it: modelData
+                            x: it.x; width: it.w; height: parent.height
+                            PBlock { anchors.fill: parent; it: modelData; visible: !(modelData.part && modelData.part.kind === "extended") }
+                            Rectangle {
+                                anchors.fill: parent; radius: 10; visible: modelData.part && modelData.part.kind === "extended"
+                                color: "transparent"; border.width: flow.edSelKey === flow.edKeyOf(modelData) ? 2 : 1
+                                border.color: flow.edSelKey === flow.edKeyOf(modelData) ? flow.ink : flow.soft
+                                MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            onClicked: function (m) { var p = mapToItem(pe, m.x, m.y); flow.edSelect(flow.edKeyOf(modelData), p.x, p.y, m.button === Qt.RightButton) } }
+                                Text { x: 8; y: 2; text: "extended"; font.family: "Inter"; font.pixelSize: 10; color: flow.soft }
+                                Item {
+                                    x: 6; y: 16; width: parent.width - 12; height: parent.height - 22
+                                    Repeater {
+                                        model: modelData.kids
+                                        PBlock { kid: true; it: modelData; x: modelData.x; width: modelData.w; height: parent.height }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // partition table
+            Item {
+                id: tbl
+                x: 24; y: dbar.y + dbar.height + 12; width: parent.width - 48
+                height: pend.y - y - 8
+                readonly property var cw: [0.19, 0.12, 0.12, 0.15, 0.10, 0.10, 0.10, 0.12]
+                readonly property var heads: ["Partition", "File System", "Mount Point", "Label", "Size", "Used", "Unused", "Flags"]
+                Row {
+                    id: th; height: 26; x: 10
+                    Repeater {
+                        model: tbl.heads
+                        Text { width: (tbl.width - 20) * tbl.cw[index]; height: th.height; verticalAlignment: Text.AlignVCenter
+                               text: modelData; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 0.5; color: flow.soft; elide: Text.ElideRight }
+                    }
+                }
+                Rectangle { y: th.height; width: parent.width; height: 1; color: flow.hair }
+                ListView {
+                    id: rowsV
+                    y: th.height + 3; width: parent.width; height: parent.height - y
+                    clip: true; spacing: 2; boundsBehavior: Flickable.StopAtBounds
+                    model: flow.edRowList
+                    delegate: Rectangle {
+                        id: row
+                        readonly property var it: modelData
+                        readonly property var p: it.part
+                        readonly property bool sel: flow.edSelKey === flow.edKeyOf(it)
+                        width: rowsV.width; height: 32; radius: 9
+                        color: sel ? flow.pickBg : (rma.containsMouse ? flow.hoverBg : "transparent")
+                        MouseArea {
+                            id: rma; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: function (m) { var q = mapToItem(pe, m.x, m.y); flow.edSelect(flow.edKeyOf(row.it), q.x, q.y, m.button === Qt.RightButton) }
+                            onDoubleClicked: flow.edRun(row.p ? "resize" : "new")
+                        }
+                        Row {
+                            x: 10; height: parent.height
+                            Item {
+                                width: (tbl.width - 20) * tbl.cw[0]; height: parent.height
+                                Row {
+                                    x: row.it.depth * 18; height: parent.height; spacing: 6
+                                    Text { anchors.verticalCenter: parent.verticalCenter; font.family: "Inter"; font.pixelSize: 13; color: row.p ? flow.ink : flow.soft
+                                           font.italic: !row.p; text: row.p ? row.p.name : "unallocated" }
+                                    Text { anchors.verticalCenter: parent.verticalCenter; visible: row.p && row.p.os && row.p.os.name; font.family: "Inter"; font.pixelSize: 11; color: flow.soft
+                                           text: row.p && row.p.os ? row.p.os.name : ""; elide: Text.ElideRight; width: Math.max(0, Math.min(implicitWidth, (tbl.width - 20) * tbl.cw[0] - 100)) }
+                                }
+                            }
+                            Item {
+                                width: (tbl.width - 20) * tbl.cw[1]; height: parent.height
+                                Row {
+                                    spacing: 6; anchors.verticalCenter: parent.verticalCenter
+                                    Rectangle { visible: !!row.p && row.p.kind !== "extended"; width: 10; height: 10; radius: 3; anchors.verticalCenter: parent.verticalCenter; color: row.p ? flow.fsShade(row.p.fs) : "transparent" }
+                                    Text { anchors.verticalCenter: parent.verticalCenter; font.family: "Inter"; font.pixelSize: 13; color: row.p ? flow.ink : flow.soft; font.italic: !row.p
+                                           text: !row.p ? "unallocated" : row.p.kind === "extended" ? "extended" : PM.fsName(row.p.fs) }
+                                }
+                            }
+                            Text { width: (tbl.width - 20) * tbl.cw[2]; height: parent.height; verticalAlignment: Text.AlignVCenter; font.family: "Inter"; font.pixelSize: 13; color: flow.ink; elide: Text.ElideRight
+                                   text: row.p && row.p.mp !== "" ? (row.p.mp === "/boot/efi" ? "EFI" : row.p.mp === "bios_grub" ? "BIOS boot" : row.p.mp) + (row.p.enc ? " 🔒" : "") : "" }
+                            Text { width: (tbl.width - 20) * tbl.cw[3]; height: parent.height; verticalAlignment: Text.AlignVCenter; font.family: "Inter"; font.pixelSize: 13; color: flow.ink; elide: Text.ElideRight
+                                   text: row.p ? row.p.label : "" }
+                            Text { width: (tbl.width - 20) * tbl.cw[4]; height: parent.height; verticalAlignment: Text.AlignVCenter; font.family: "Inter"; font.pixelSize: 13; color: flow.ink
+                                   text: PM.sizeText(row.it.free ? row.it.free.size : row.p.size) }
+                            Text { width: (tbl.width - 20) * tbl.cw[5]; height: parent.height; verticalAlignment: Text.AlignVCenter; font.family: "Inter"; font.pixelSize: 13; color: flow.soft
+                                   text: row.p && row.p.used != null && !row.p.fmt ? PM.sizeText(row.p.used) : (row.p ? "—" : "") }
+                            Text { width: (tbl.width - 20) * tbl.cw[6]; height: parent.height; verticalAlignment: Text.AlignVCenter; font.family: "Inter"; font.pixelSize: 13; color: flow.soft
+                                   text: row.p && row.p.used != null && !row.p.fmt ? PM.sizeText(Math.max(0, row.p.size - row.p.used)) : (row.p ? "—" : "") }
+                            Text { width: (tbl.width - 20) * tbl.cw[7]; height: parent.height; verticalAlignment: Text.AlignVCenter; font.family: "Inter"; font.pixelSize: 12; color: flow.soft; elide: Text.ElideRight
+                                   text: row.p ? row.p.flags.join(", ") : "" }
+                        }
+                    }
+                }
+            }
+
+            // pending operations
+            Item {
+                id: pend
+                x: 24; width: parent.width - 48; height: 104
+                anchors.bottom: foot.top; anchors.bottomMargin: 8
+                Rectangle { anchors.fill: parent; radius: 12; color: flow.tile; border.color: flow.hair; border.width: 1 }
+                Text { x: 12; y: 6; text: "Pending operations (" + flow.edOpCount() + ")"; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1; color: flow.soft }
+                Text { visible: flow.edOpCount() === 0; x: 12; y: 30; text: "Nothing yet. Operations are queued here and written when the installation starts."; font.family: "Inter"; font.pixelSize: 12; color: flow.soft }
+                ListView {
+                    x: 8; y: 26; width: parent.width - 16; height: parent.height - 32; clip: true
+                    model: flow.edPending()
+                    delegate: Item {
+                        id: prow
+                        readonly property bool lastRow: index === ListView.view.count - 1
+                        width: ListView.view.width; height: 22
+                        Text { x: 4; anchors.verticalCenter: parent.verticalCenter; text: (index + 1) + ".  " + modelData; font.family: "Inter"; font.pixelSize: 12; color: flow.ink
+                               width: parent.width - 30; elide: Text.ElideRight }
+                        Icon { visible: prow.lastRow; name: "undo-2"; size: 14; color: flow.soft; anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
+                               MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor; onClicked: flow.edUndo() } }
+                    }
+                }
+            }
+
+            // footer: hints + done
+            Item {
+                id: foot
+                x: 24; width: parent.width - 48; height: 56
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+                Column {
+                    anchors.left: parent.left; anchors.right: doneChip.left; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+                    Text { width: parent.width; visible: flow.edMsg !== ""; text: flow.edMsg; font.family: "Inter"; font.pixelSize: 12; color: flow.danger; elide: Text.ElideRight }
+                    Repeater {
+                        model: flow.edIssues().slice(0, flow.edMsg !== "" ? 1 : 2)
+                        Text { width: parent.width; text: "•  " + modelData; font.family: "Inter"; font.pixelSize: 12; color: flow.soft; elide: Text.ElideRight }
+                    }
+                }
+                Chip { id: doneChip; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "check"; label: "Done"; on: true; onClicked: flow.edOpen = false }
+            }
+
+            // context menu
+            Item {
+                anchors.fill: parent; visible: pe.menuOn; z: 5
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton; onPressed: pe.menuOn = false }
+                Rectangle {
+                    x: Math.min(pe.menuX - win.x, win.width - width - 8); y: Math.min(pe.menuY - win.y, win.height - height - 8)
+                    width: 210; height: mcol.height + 12; radius: 14
+                    color: flow.dark ? Qt.rgba(0.14, 0.14, 0.16, 0.99) : Qt.rgba(1, 1, 1, 0.99); border.color: flow.hair; border.width: 1
+                    Column {
+                        id: mcol; x: 6; y: 6; width: parent.width - 12; spacing: 1
+                        Repeater {
+                            model: [["new", "New", "plus"], ["delete", "Delete", "trash-2"], ["resize", "Resize/Move", "arrow-left-right"], ["copy", "Copy", "copy"], ["paste", "Paste", "clipboard-paste"],
+                                    ["format", "Format to…", "eraser"], ["label", "Label…", "tag"], ["flags", "Manage flags", "flag"], ["check", "Check", "circle-check"], ["use", "Use as…", "layers"], ["info", "Information", "info"]]
+                            Rectangle {
+                                readonly property bool en: modelData[0] === "info" ? !!flow.edPartSel() : !!flow.edAct[({ "new": "new", "delete": "del", resize: "resize", copy: "copy", paste: "paste", format: "format", label: "label", flags: "flags", check: "check", use: "use" })[modelData[0]]]
+                                visible: en
+                                width: mcol.width; height: en ? 32 : 0; radius: 9
+                                color: mma.containsMouse ? flow.hoverBg : "transparent"
+                                Row { x: 10; anchors.verticalCenter: parent.verticalCenter; spacing: 8
+                                      Icon { name: modelData[2]; size: 15; color: modelData[0] === "delete" ? flow.danger : flow.ink; anchors.verticalCenter: parent.verticalCenter }
+                                      Text { text: modelData[1]; font.family: "Inter"; font.pixelSize: 13; color: modelData[0] === "delete" ? flow.danger : flow.ink; anchors.verticalCenter: parent.verticalCenter } }
+                                MouseArea { id: mma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: flow.edRun(modelData[0]) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // dialogs
+            Item {
+                id: dlg
+                anchors.fill: parent; visible: pe.dKind !== ""; z: 10
+                Rectangle { anchors.fill: parent; radius: win.radius; color: Qt.rgba(0, 0, 0, flow.dark ? 0.5 : 0.28); MouseArea { anchors.fill: parent } }
+                Rectangle {
+                    id: dcard
+                    anchors.centerIn: parent
+                    width: Math.min(win.width - 40, 640); height: dcol.height + 40; radius: 20
+                    color: flow.dark ? Qt.rgba(0.13, 0.13, 0.15, 1) : Qt.rgba(1, 1, 1, 1); border.color: flow.hair; border.width: 1
+                    Column {
+                        id: dcol; x: 20; y: 20; width: parent.width - 40; spacing: 12
+                        Text {
+                            text: ({ "new": "Create new partition", paste: "Paste partition", resize: "Resize / Move", format: "Format to", label: "Set label", use: "Use this partition as", flags: "Manage flags", info: "Information", table: "Create partition table" })[pe.dKind] || ""
+                            font.family: "Inter"; font.pixelSize: 16; font.weight: Font.SemiBold; color: flow.ink
+                        }
+
+                        // size region: bar + three numbers (GParted layout)
+                        Column {
+                            width: parent.width; spacing: 10
+                            visible: pe.dKind === "new" || pe.dKind === "paste" || pe.dKind === "resize"
+                            Item {
+                                id: rbar
+                                width: parent.width; height: 46
+                                Rectangle { anchors.fill: parent; radius: 10; color: flow.tile; border.color: flow.hair; border.width: 1 }
+                                Rectangle {
+                                    id: rblk
+                                    x: pe.regionMiB > 0 ? pe.dPre / pe.regionMiB * rbar.width : 0
+                                    width: Math.max(8, pe.regionMiB > 0 ? pe.dSize / pe.regionMiB * rbar.width : 0)
+                                    y: 3; height: parent.height - 6; radius: 8
+                                    color: flow.accent
+                                    Text { anchors.centerIn: parent; text: PM.sizeText(pe.dSize * flow.mibB); font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Medium; color: flow.invInk; visible: parent.width > 70 }
+                                    MouseArea {
+                                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; cursorShape: pe.dMove ? Qt.SizeAllCursor : Qt.ArrowCursor
+                                        property real sx: 0; property int spre: 0
+                                        onPressed: function (m) { sx = mapToItem(rbar, m.x, 0).x; spre = pe.dPre }
+                                        onPositionChanged: function (m) { if (pressed && pe.dMove) pe.setPre(spre + Math.round((mapToItem(rbar, m.x, 0).x - sx) / rbar.width * pe.regionMiB)) }
+                                    }
+                                    Rectangle { x: 0; width: 10; height: parent.height; radius: 5; color: Qt.rgba(0, 0, 0, 0.25); visible: pe.dMove
+                                        MouseArea { anchors.fill: parent; anchors.margins: -3; cursorShape: Qt.SizeHorCursor
+                                            onPositionChanged: function (m) { if (pressed) pe.setLeft(Math.round((mapToItem(rbar, m.x, 0).x) / rbar.width * pe.regionMiB)) } } }
+                                    Rectangle { x: parent.width - 10; width: 10; height: parent.height; radius: 5; color: Qt.rgba(0, 0, 0, 0.25)
+                                        MouseArea { anchors.fill: parent; anchors.margins: -3; cursorShape: Qt.SizeHorCursor
+                                            onPositionChanged: function (m) { if (pressed) pe.setSize(Math.round((mapToItem(rbar, m.x, 0).x) / rbar.width * pe.regionMiB) - pe.dPre) } } }
+                                }
+                            }
+                            Row {
+                                spacing: 14
+                                Column { spacing: 4; Text { text: "Free space preceding (MiB)"; font.family: "Inter"; font.pixelSize: 11; color: flow.soft }
+                                         NumField { value: pe.dPre; enabled: pe.dMove; opacity: pe.dMove ? 1 : 0.5; onCommit: function (v) { pe.setPre(v) } } }
+                                Column { spacing: 4; Text { text: "New size (MiB)"; font.family: "Inter"; font.pixelSize: 11; color: flow.soft }
+                                         NumField { value: pe.dSize; onCommit: function (v) { pe.setSize(v) } } }
+                                Column { spacing: 4; Text { text: "Free space following (MiB)"; font.family: "Inter"; font.pixelSize: 11; color: flow.soft }
+                                         NumField { value: pe.dPost; onCommit: function (v) { pe.setPost(v) } } }
+                            }
+                            Text { text: "Aligned to 1 MiB.  Minimum " + PM.sizeText(pe.dMin * flow.mibB) + ", maximum " + PM.sizeText(Math.min(pe.dMax, pe.regionMiB) * flow.mibB) + ".  Drag the ends or the block."
+                                   font.family: "Inter"; font.pixelSize: 11; color: flow.soft; width: parent.width; wrapMode: Text.WordWrap }
+                        }
+
+                        // create as (new only)
+                        Row {
+                            spacing: 6; visible: pe.dKind === "new"
+                            Text { text: "Create as"; width: 80; font.family: "Inter"; font.pixelSize: 13; color: flow.soft; anchors.verticalCenter: parent.verticalCenter }
+                            Repeater { model: pe.dKinds; Chip { label: modelData === "primary" ? "Primary" : modelData === "extended" ? "Extended" : "Logical"; on: pe.dPKind === modelData; onClicked: pe.dPKind = modelData } }
+                        }
+
+                        // filesystem (new / format)
+                        Column {
+                            width: parent.width; spacing: 6
+                            visible: (pe.dKind === "new" && pe.dPKind !== "extended" && pe.dMp !== "swap" && pe.dMp !== "/boot/efi" && pe.dMp !== "bios_grub") || pe.dKind === "format"
+                            Text { text: "File system"; font.family: "Inter"; font.pixelSize: 13; color: flow.soft }
+                            Flow {
+                                width: parent.width; spacing: 6
+                                Repeater {
+                                    model: PM.FS
+                                    Chip { label: modelData.name; visible: pe.dKind === "new" || modelData.id !== ""; on: pe.dFs === modelData.id; onClicked: pe.dFs = modelData.id }
+                                }
+                            }
+                        }
+                        Field { visible: (pe.dKind === "new" && pe.dPKind !== "extended") || pe.dKind === "format" || pe.dKind === "label"
+                                width: parent.width; icon: "tag"; placeholderText: "Label"; text: pe.dLabel; onTextChanged: pe.dLabel = text
+                                onVisibleChanged: if (visible) Qt.callLater(function () { forceActiveFocus(); selectAll() })
+                                onAccepted: if (pe.dKind === "label" || pe.dKind === "format") pe.ok() }
+
+                        // use as (new / use)
+                        Column {
+                            width: parent.width; spacing: 6
+                            visible: (pe.dKind === "new" && pe.dPKind !== "extended") || pe.dKind === "use"
+                            Text { text: "Use as"; font.family: "Inter"; font.pixelSize: 13; color: flow.soft }
+                            Flow {
+                                width: parent.width; spacing: 6
+                                Repeater {
+                                    model: [{ v: "", t: "Unused" }, { v: "/", t: "/ (root)" }, { v: "/boot/efi", t: "EFI system" }, { v: "/boot", t: "/boot" }, { v: "/home", t: "/home" }, { v: "swap", t: "swap" }, { v: "bios_grub", t: "BIOS boot" }]
+                                    Chip {
+                                        label: modelData.t; on: pe.dMp === modelData.v
+                                        visible: modelData.v !== "bios_grub" || (!flow.edEfi() && flow.edCur() && flow.edCur().L.table !== "msdos")
+                                        onClicked: { pe.dMp = modelData.v; if (modelData.v === "/boot" || modelData.v === "/boot/efi" || modelData.v === "bios_grub" || modelData.v === "") pe.dEnc = false }
+                                    }
+                                }
+                            }
+                            Chip { icon: "lock"; label: "Encrypt (LUKS2)"; on: pe.dEnc; visible: pe.dMp === "/" || pe.dMp === "/home" || pe.dMp === "swap"; onClicked: pe.dEnc = !pe.dEnc }
+                        }
+
+                        // table
+                        Row {
+                            spacing: 6; visible: pe.dKind === "table"
+                            Chip { label: "GPT"; on: pe.dTable === "gpt"; onClicked: pe.dTable = "gpt" }
+                            Chip { label: "MBR (msdos)"; on: pe.dTable === "msdos"; onClicked: pe.dTable = "msdos" }
+                        }
+                        Text { visible: pe.dKind === "table"; width: parent.width; wrapMode: Text.WordWrap; font.family: "Inter"; font.pixelSize: 12; color: flow.danger
+                               text: "All existing partitions on this disk are removed when the installation starts." }
+                        Text { visible: pe.dKind === "format"; width: parent.width; wrapMode: Text.WordWrap; font.family: "Inter"; font.pixelSize: 12; color: flow.danger
+                               text: "The data on this partition is erased when the installation starts." }
+
+                        // flags
+                        Flow {
+                            width: parent.width; spacing: 6; visible: pe.dKind === "flags"
+                            Repeater {
+                                model: PM.FLAGS
+                                Chip {
+                                    readonly property var pp: flow.edPartSel()
+                                    label: modelData; on: pp && pp.flags.indexOf(modelData) >= 0
+                                    onClicked: pe.dErr = flow.edPush({ t: "flag", ref: pp.ref, flag: modelData, on: !on })
+                                }
+                            }
+                        }
+
+                        // info
+                        Column {
+                            width: parent.width; spacing: 4; visible: pe.dKind === "info"
+                            readonly property var ip: flow.edPartSel()
+                            Repeater {
+                                model: parent.ip ? [["Partition", parent.ip.path || parent.ip.name], ["Type", parent.ip.kind], ["File system", parent.ip.kind === "extended" ? "extended" : PM.fsName(parent.ip.fs)],
+                                                    ["Label", parent.ip.label], ["Start", PM.sizeText(parent.ip.start)], ["End", PM.sizeText(parent.ip.start + parent.ip.size)], ["Size", PM.sizeText(parent.ip.size)],
+                                                    ["Used", parent.ip.used == null ? "unknown" : PM.sizeText(parent.ip.used)], ["Smallest possible", parent.ip.min == null ? "unknown" : PM.sizeText(parent.ip.min)],
+                                                    ["System", parent.ip.os && parent.ip.os.name ? parent.ip.os.name : "—"], ["Flags", parent.ip.flags.join(", ") || "—"]] : []
+                                Row { spacing: 10
+                                      Text { width: 130; text: modelData[0]; font.family: "Inter"; font.pixelSize: 12; color: flow.soft }
+                                      Text { text: modelData[1]; font.family: "Inter"; font.pixelSize: 12; color: flow.ink } }
+                            }
+                        }
+
+                        Text { visible: pe.dErr !== ""; width: parent.width; wrapMode: Text.WordWrap; text: pe.dErr; font.family: "Inter"; font.pixelSize: 12; color: flow.danger }
+
+                        Row {
+                            spacing: 8; anchors.right: parent.right
+                            Chip { label: pe.dKind === "flags" || pe.dKind === "info" ? "Close" : "Cancel"; onClicked: pe.close() }
+                            Chip { visible: pe.dKind !== "flags" && pe.dKind !== "info"; on: true; icon: "check"
+                                   label: pe.dKind === "new" ? "Add" : pe.dKind === "paste" ? "Paste" : "OK"; onClicked: pe.ok() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    onMethodChanged: if (method !== "manual") edOpen = false
 
     // Heading per page (same style as the language page title)
     Icon {

@@ -27,6 +27,12 @@ pub const LIVE_PACKAGES: &[&str] = &[
     "live-boot", "live-boot-initramfs-tools", "live-boot-doc", "live-config", "live-config-systemd",
     "live-config-sysvinit", "live-config-doc", "live-tools", "live-task-localisation",
 ];
+/// Size in bytes of a block device or file.
+fn sys_size(path: &str) -> u64 {
+    use std::io::Seek;
+    std::fs::File::open(path).and_then(|mut f| f.seek(std::io::SeekFrom::End(0))).unwrap_or(0)
+}
+
 const USER_GROUPS: &[&str] = &[
     "sudo", "audio", "video", "plugdev", "netdev", "cdrom", "dip", "bluetooth", "lpadmin", "scanner", "input", "render",
 ];
@@ -356,6 +362,8 @@ pub struct Install {
     target: Target,
     /// Device node for each `plan.create` entry.
     devices: Vec<String>,
+    /// Existing partition path -> current device node (paths shift after table edits).
+    remap: std::collections::HashMap<String, String>,
     mounted: Vec<PathBuf>,
     squash_mount: Option<PathBuf>,
     binds: Vec<PathBuf>,
@@ -371,6 +379,10 @@ pub struct Install {
 }
 
 fn jobs_for(cfg: &InstallConfig) -> Vec<Job> {
+    if env_flag("ALTHYN_ONLY_PARTITION") {
+        // test hook: only change the disk (partition + format), install nothing
+        return vec![Job::Partition, Job::Format];
+    }
     let mut v = vec![Job::Partition];
     if cfg.encryption.enabled {
         v.push(Job::Encrypt);
@@ -394,7 +406,11 @@ pub fn make_plan(rn: &Runner, cfg: &InstallConfig, facts: &Facts) -> Res<Plan> {
 /// Plan plus the disks it was computed from (for validation).
 pub fn make_plan_full(rn: &Runner, cfg: &InstallConfig, facts: &Facts) -> Res<(Plan, Vec<disks::Disk>)> {
     use super::config::Partitioning;
-    let want_min = matches!(&cfg.partitioning, Partitioning::Alongside { partition: Some(_), .. });
+    let want_min = match &cfg.partitioning {
+        Partitioning::Alongside { partition: Some(_), .. } => true,
+        Partitioning::Manual { edit: Some(e), .. } => !e.resize.is_empty(),
+        _ => false,
+    };
     let disks = disks::list_disks(rn, env_flag("ALTHYN_ALLOW_LOOP"), want_min, None)?;
     let opts = layout::PlanOpts { swap: cfg.swap.clone(), root_fs: cfg.root_fs, home: cfg.home.clone(), encrypt: cfg.encryption.enabled };
     let plan = layout::plan_with(&cfg.partitioning, &opts, &disks, facts)?;
@@ -417,6 +433,7 @@ impl Install {
             em,
             plan,
             devices: vec![],
+            remap: Default::default(),
             mounted: vec![],
             squash_mount: None,
             binds: vec![],
@@ -521,9 +538,7 @@ impl Install {
                 let script = layout::sfdisk_script(Some(label), &table, &plan.create, ls, self.facts.efi);
                 self.rn.run_stdin("sfdisk", &["--wipe", "always", "--wipe-partitions", "always", disk], &script)?;
             } else {
-                if let Some(sh) = &plan.shrink {
-                    self.shrink(disk, sh, ls)?;
-                }
+                self.edit_existing(disk, ls)?;
                 let script = layout::sfdisk_script(None, &table, &plan.create, ls, self.facts.efi);
                 self.rn.run_stdin("sfdisk", &["--append", "--wipe", "always", "--wipe-partitions", "always", disk], &script)?;
             }
@@ -531,8 +546,300 @@ impl Install {
             self.rn.run_soft("partprobe", &[disk]);
             self.rn.run_soft("udevadm", &["settle"]);
             self.devices = self.resolve_devices(disk, &before)?;
+            if !self.rn.dry_run && plan.new_table.is_none() {
+                for k in &plan.extra.kept {
+                    if let Ok((path, _)) = self.pnum(disk, k.start) {
+                        self.remap.insert(k.path.clone(), path);
+                    }
+                }
+            }
+            self.edit_finish(disk)?;
         }
         self.progress(1.0);
+        Ok(())
+    }
+
+
+    // ── partition editor operations ─────────────────────────────────────────
+
+    /// Device path and number of the partition that starts at `start` (re-read from the
+    /// disk every time: MBR logical partitions renumber when others are deleted).
+    fn pnum(&self, disk: &str, start: u64) -> Res<(String, u32)> {
+        if self.rn.dry_run {
+            return Ok((format!("{disk}?"), 0));
+        }
+        for attempt in 0..12 {
+            let ds = disks::list_disks(&self.rn, env_flag("ALTHYN_ALLOW_LOOP"), false, Some(disk))?;
+            if let Some(p) = ds.first().and_then(|d| d.partitions.iter().find(|p| p.start == start)) {
+                return Ok((p.path.clone(), p.number));
+            }
+            if attempt < 11 {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                self.rn.run_soft("partprobe", &[disk]);
+                self.rn.run_soft("udevadm", &["settle"]);
+            }
+        }
+        Err(format!("the partition at {} MiB is missing on {disk}", start >> 20))
+    }
+
+    fn reread(&self, disk: &str) {
+        self.rn.run_soft("udevadm", &["settle"]);
+        self.rn.run_soft("partprobe", &[disk]);
+        self.rn.run_soft("udevadm", &["settle"]);
+    }
+
+    fn set_table(&self, disk: &str, num: u32, start: u64, size: u64, ls: u64) -> Res<()> {
+        let script = format!("start={}, size={}\n", start / ls, size / ls);
+        self.rn.run_stdin("sfdisk", &["--no-reread", "--no-tell-kernel", "-N", &num.to_string(), disk], &script)?;
+        self.reread(disk);
+        Ok(())
+    }
+
+    /// Mount read-write on a private directory, run `f`, always unmount.
+    fn with_mount(&self, dev: &str, f: impl FnOnce(&str) -> Res<()>) -> Res<()> {
+        let dir = self.base_dir.join("mnt-edit");
+        if !self.rn.dry_run {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+        }
+        let d = dir.to_string_lossy().to_string();
+        self.rn.run("mount", &[dev, &d])?;
+        let r = f(&d);
+        self.rn.run_soft("umount", &[&d]);
+        r
+    }
+
+    fn fs_check(&self, dev: &str, fs: &str) -> Res<()> {
+        let rn = &self.rn;
+        match fs {
+            "ext2" | "ext3" | "ext4" => {
+                rn.query_any("e2fsck", &["-f", "-y", dev])?;
+            }
+            "ntfs" => {
+                rn.run_soft("ntfsfix", &["-d", dev]);
+            }
+            "vfat" | "fat16" | "fat32" => {
+                rn.query_any("fsck.vfat", &["-a", dev])?;
+            }
+            "btrfs" => {
+                rn.run_soft("btrfs", &["check", "--readonly", dev]);
+            }
+            "xfs" => {
+                rn.run_soft("xfs_repair", &["-n", dev]);
+            }
+            "exfat" => {
+                rn.run_soft("fsck.exfat", &["-p", dev]);
+            }
+            _ => rn.log(format!("no checker for '{fs}' on {dev}; skipped")),
+        }
+        Ok(())
+    }
+
+    /// Make the filesystem smaller than `new_size` (the partition is shrunk afterwards).
+    fn fs_shrink(&self, dev: &str, fs: &str, new_size: u64) -> Res<()> {
+        let rn = &self.rn;
+        let target = new_size.saturating_sub(8 << 20);
+        match fs {
+            "ext2" | "ext3" | "ext4" => {
+                if !rn.dry_run {
+                    rn.query_any("e2fsck", &["-f", "-y", dev])?;
+                    let (ok, _, _) = rn.query_any("e2fsck", &["-f", "-n", dev])?;
+                    if !ok {
+                        return Err(format!("{dev} still has filesystem errors after e2fsck"));
+                    }
+                }
+                rn.run("resize2fs", &[dev, &format!("{}K", target / 1024)])
+            }
+            "ntfs" => {
+                rn.run("ntfsresize", &["--force", "--no-action", "--no-progress-bar", "-s", &target.to_string(), dev])?;
+                rn.run("ntfsresize", &["--force", "--no-progress-bar", "-s", &target.to_string(), dev])
+            }
+            "btrfs" => self.with_mount(dev, |m| rn.run("btrfs", &["filesystem", "resize", &target.to_string(), m])),
+            "" | "swap" => Ok(()),
+            other => Err(format!("cannot shrink {other}")),
+        }
+    }
+
+    /// Make the filesystem fill its (already resized) partition.
+    fn fs_fill(&self, dev: &str, fs: &str) -> Res<()> {
+        let rn = &self.rn;
+        match fs {
+            "ext2" | "ext3" | "ext4" => {
+                rn.query_any("e2fsck", &["-f", "-y", dev])?;
+                rn.run("resize2fs", &[dev])
+            }
+            "ntfs" => rn.run("ntfsresize", &["--force", "--no-progress-bar", dev]),
+            "btrfs" => self.with_mount(dev, |m| rn.run("btrfs", &["filesystem", "resize", "max", m])),
+            "xfs" => self.with_mount(dev, |m| rn.run("xfs_growfs", &[m])),
+            "swap" => rn.run("mkswap", &["-f", dev]),
+            _ => Ok(()),
+        }
+    }
+
+    /// Byte copy between two device nodes (or two places on one), safe for overlapping ranges.
+    fn copy_bytes(&self, src: &str, src_off: u64, dst: &str, dst_off: u64, len: u64) -> Res<()> {
+        use std::os::unix::fs::FileExt;
+        self.rn.log(format!("copy {} MiB: {src}+{} MiB -> {dst}+{} MiB", len >> 20, src_off >> 20, dst_off >> 20));
+        if self.rn.dry_run || len == 0 {
+            return Ok(());
+        }
+        let r = std::fs::File::open(src).map_err(|e| format!("open {src}: {e}"))?;
+        let w = std::fs::OpenOptions::new().write(true).open(dst).map_err(|e| format!("open {dst}: {e}"))?;
+        const CH: u64 = 8 << 20;
+        let mut buf = vec![0u8; CH as usize];
+        let backwards = src == dst && dst_off > src_off;
+        let chunks = len.div_ceil(CH);
+        for i in 0..chunks {
+            let k = if backwards { chunks - 1 - i } else { i };
+            let off = k * CH;
+            let n = CH.min(len - off) as usize;
+            r.read_exact_at(&mut buf[..n], src_off + off).map_err(|e| format!("read {src}: {e}"))?;
+            w.write_all_at(&buf[..n], dst_off + off).map_err(|e| format!("write {dst}: {e}"))?;
+            if i % 16 == 0 {
+                self.progress(0.4 + 0.2 * (i as f32 / chunks as f32));
+            }
+        }
+        w.sync_all().map_err(|e| format!("sync {dst}: {e}"))?;
+        self.rn.run_soft("blockdev", &["--flushbufs", src]);
+        self.rn.run_soft("blockdev", &["--flushbufs", dst]);
+        Ok(())
+    }
+
+    fn set_label(&self, dev: &str, fs: &str, label: &str) -> Res<()> {
+        let rn = &self.rn;
+        match fs {
+            "ext2" | "ext3" | "ext4" => rn.run("e2label", &[dev, label]),
+            "ntfs" => rn.run("ntfslabel", &[dev, label]),
+            "vfat" | "fat16" | "fat32" => rn.run("fatlabel", &[dev, label]),
+            "btrfs" => rn.run("btrfs", &["filesystem", "label", dev, label]),
+            "xfs" => rn.run("xfs_admin", &["-L", label, dev]),
+            "swap" => rn.run("swaplabel", &["-L", label, dev]),
+            "exfat" => rn.run("exfatlabel", &[dev, label]),
+            "jfs" => rn.run("jfs_tune", &["-L", label, dev]),
+            other => Err(format!("cannot change the label of a '{other}' filesystem")),
+        }
+    }
+
+    fn new_uuid(&self, dev: &str, fs: &str) {
+        let rn = &self.rn;
+        match fs {
+            "ext2" | "ext3" | "ext4" => {
+                rn.run_soft("e2fsck", &["-f", "-y", dev]);
+                rn.run_soft("tune2fs", &["-U", "random", dev]);
+            }
+            "xfs" => {
+                rn.run_soft("xfs_admin", &["-U", "generate", dev]);
+            }
+            "btrfs" => {
+                rn.run_soft("btrfstune", &["-u", dev]);
+            }
+            "ntfs" => {
+                rn.run_soft("ntfslabel", &["--new-serial", dev]);
+            }
+            "swap" => {
+                rn.run_soft("mkswap", &["-f", dev]);
+            }
+            _ => {}
+        }
+    }
+
+    /// Delete, check, shrink, move, grow existing partitions (in that order).
+    fn edit_existing(&mut self, disk: &str, ls: u64) -> Res<()> {
+        let plan = self.plan.clone();
+        let mut dels = plan.delete.clone();
+        dels.sort_by_key(|p| std::cmp::Reverse(p.start)); // logical partitions before their extended one
+        for pr in &dels {
+            let (path, num) = self.pnum(disk, pr.start)?;
+            self.rn.run_soft("wipefs", &["-a", &path]);
+            self.rn.run("sfdisk", &["--delete", disk, &num.to_string()])?;
+            self.reread(disk);
+        }
+        for c in &plan.extra.checks {
+            let (path, _) = self.pnum(disk, c.start)?;
+            let fs = self.rn.query("blkid", &["-s", "TYPE", "-o", "value", &path]).unwrap_or_default();
+            self.fs_check(&path, fs.trim())?;
+        }
+        if let Some(sh) = &plan.shrink {
+            self.shrink(disk, sh, ls)?;
+        }
+        let ops = plan.extra.resize.clone();
+        // A: shrink in place (filesystem first, then the table entry)
+        for r in ops.iter().filter(|r| r.new_size < r.old_size) {
+            let (path, num) = self.pnum(disk, r.partition.start)?;
+            self.fs_shrink(&path, &r.fstype, r.new_size)?;
+            self.set_table(disk, num, r.partition.start, r.new_size, ls)?;
+            if !matches!(r.fstype.as_str(), "btrfs" | "swap" | "") {
+                self.fs_fill(&path, &r.fstype)?;
+            } else if r.fstype == "btrfs" {
+                self.fs_fill(&path, "btrfs")?;
+            } else if r.fstype == "swap" {
+                self.fs_fill(&path, "swap")?;
+            }
+        }
+        // B: moves. Left-movers from the left, right-movers from the right, so the
+        // destination is always free when the data is copied.
+        let mut left: Vec<_> = ops.iter().filter(|r| r.new_start < r.partition.start).collect();
+        left.sort_by_key(|r| r.new_start);
+        let mut right: Vec<_> = ops.iter().filter(|r| r.new_start > r.partition.start).collect();
+        right.sort_by_key(|r| std::cmp::Reverse(r.new_start));
+        for r in left.into_iter().chain(right) {
+            let cur = r.old_size.min(r.new_size);
+            self.copy_bytes(disk, r.partition.start, disk, r.new_start, cur)?;
+            let (_, num) = self.pnum(disk, r.partition.start)?;
+            self.set_table(disk, num, r.new_start, cur, ls)?;
+        }
+        // C: grow (table entry first, then the filesystem)
+        for r in ops.iter().filter(|r| r.new_size > r.old_size) {
+            let (path, num) = self.pnum(disk, r.new_start)?;
+            self.set_table(disk, num, r.new_start, r.new_size, ls)?;
+            let path = if self.rn.dry_run { path } else { self.pnum(disk, r.new_start)?.0 };
+            self.fs_fill(&path, &r.fstype)?;
+        }
+        Ok(())
+    }
+
+    /// After the new partitions exist: pasted copies, labels, flags.
+    fn edit_finish(&mut self, disk: &str) -> Res<()> {
+        let plan = self.plan.clone();
+        for (i, np) in plan.create.iter().enumerate() {
+            if let Some(src) = &np.copy_of {
+                let (spath, _) = self.pnum(disk, src.start)?;
+                let dst = self.devices.get(i).cloned().unwrap_or_default();
+                let len = sys_size(&spath);
+                self.copy_bytes(&spath, 0, &dst, 0, len)?;
+                self.reread(disk);
+                let fs = self.rn.query("blkid", &["-s", "TYPE", "-o", "value", &dst]).unwrap_or_default();
+                let fs = fs.trim().to_string();
+                if np.size > len {
+                    self.fs_fill(&dst, &fs)?;
+                }
+                self.new_uuid(&dst, &fs);
+            }
+            if let Some(l) = &np.label {
+                if np.copy_of.is_some() && !l.is_empty() {
+                    let dst = self.devices.get(i).cloned().unwrap_or_default();
+                    let fs = self.rn.query("blkid", &["-s", "TYPE", "-o", "value", &dst]).unwrap_or_default();
+                    self.set_label(&dst, fs.trim(), l)?;
+                }
+            }
+            for f in &np.flags {
+                let (_, num) = self.pnum(disk, np.start)?;
+                self.rn.run("parted", &["-s", disk, "set", &num.to_string(), f, "on"])?;
+            }
+        }
+        for l in &plan.extra.labels {
+            if let Src::Existing(p) = &l.target {
+                let dev = self.remap.get(p).cloned().unwrap_or_else(|| p.clone());
+                self.set_label(&dev, &l.fstype, &l.label)?;
+            }
+        }
+        for f in &plan.extra.flags {
+            if let Src::Existing(p) = &f.target {
+                let start = plan.extra.kept.iter().find(|k| &k.path == p).map(|k| k.start).unwrap_or(0);
+                let (_, num) = self.pnum(disk, start)?;
+                self.rn.run("parted", &["-s", disk, "set", &num.to_string(), &f.flag, if f.on { "on" } else { "off" }])?;
+            }
+        }
+        self.reread(disk);
         Ok(())
     }
 
@@ -563,6 +870,11 @@ impl Install {
         if matches!(sh.fstype.as_str(), "ext2" | "ext3" | "ext4") {
             // Grow the filesystem back to fill the (slightly larger) partition.
             rn.run("resize2fs", &[&sh.partition])?;
+        }
+        if sh.fstype == "ntfs" {
+            // Grow NTFS to exactly the new partition size so its backup boot sector
+            // sits in the partition's last sector; otherwise Windows runs a repair.
+            rn.run("ntfsresize", &["--force", "--no-progress-bar", &sh.partition])?;
         }
         Ok(())
     }
@@ -655,7 +967,7 @@ impl Install {
     fn device_of(&self, src: &Src) -> String {
         match src {
             Src::New(i) => self.devices.get(*i).cloned().unwrap_or_default(),
-            Src::Existing(d) => d.clone(),
+            Src::Existing(d) => self.remap.get(d).cloned().unwrap_or_else(|| d.clone()),
         }
     }
 
@@ -671,7 +983,7 @@ impl Install {
         for (i, e) in todo.iter().enumerate() {
             let dev = self.fs_device(e);
             let fs = e.fs.unwrap_or(FsType::Ext4);
-            let label = match (e.mountpoint.as_deref(), fs) {
+            let default_label = match (e.mountpoint.as_deref(), fs) {
                 (Some("/boot/efi"), _) => "EFI",
                 (_, FsType::Swap) => "swap",
                 (Some("/"), _) => "Althyn",
@@ -679,6 +991,7 @@ impl Install {
                 (Some("/boot"), _) => "boot",
                 _ => "data",
             };
+            let label = e.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(default_label);
             if matches!(e.src, Src::Existing(_)) || e.crypt.is_some() {
                 self.rn.run_soft("wipefs", &["-a", &dev]);
             }
@@ -1230,7 +1543,7 @@ pub fn cleanup_stale(rn: &Runner) -> usize {
 
 pub const LOG_PATH: &str = "/tmp/althyn-installer.log";
 
-/// Entry point used by the `--install` helper mode. Emits an error event for
+/// Entry point used by the `--run-install` helper mode. Emits an error event for
 /// every failure (pre-flight or job), so callers need not.
 pub fn run_install(cfg: InstallConfig, dry_run: bool, em: Arc<Emitter>) -> Res<()> {
     let rn = Runner::new(dry_run, em.clone());

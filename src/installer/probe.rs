@@ -19,7 +19,8 @@ fn env_loop() -> bool {
 /// Disks + system facts for the partitioning pages.
 pub fn probe_json(rn: &Runner) -> Res<String> {
     let facts = Facts::detect();
-    let disks = disks::list_disks(rn, env_loop(), true, None)?;
+    let mut disks = disks::list_disks(rn, env_loop(), true, None)?;
+    super::osdetect::annotate(&mut disks);
     let ram = layout::installed_ram(facts.ram_bytes);
     let out = json!({
         "ok": true,
@@ -56,8 +57,20 @@ pub fn plan_json(rn: &Runner, cfg_json: &str) -> String {
         if !rep.errors.is_empty() {
             return Err(rep.errors.join("; "));
         }
-        let wipes = matches!(cfg.partitioning, Partitioning::Erase { .. });
-        Ok(json!({ "ok": true, "erases_disk": wipes, "plan": plan, "warnings": rep.warnings, "encrypted": plan.encrypted }))
+        let wipes = match &cfg.partitioning {
+            Partitioning::Erase { .. } => true,
+            Partitioning::Manual { .. } => {
+                plan.new_table.is_some()
+                    || !plan.delete.is_empty()
+                    || plan.entries.iter().any(|e| e.format && matches!(e.src, crate::installer::layout::Src::Existing(_)))
+            }
+            _ => false,
+        };
+        let erase_text = match &cfg.partitioning {
+            Partitioning::Erase { disk } => format!("I understand that all data on {disk} will be erased"),
+            _ => "I understand that the partitions marked Delete, Format or Erase above will lose all their data".to_string(),
+        };
+        Ok(json!({ "ok": true, "erases_disk": wipes, "erase_text": erase_text, "plan": plan, "warnings": rep.warnings, "encrypted": plan.encrypted }))
     })();
     match r {
         Ok(v) => v.to_string(),

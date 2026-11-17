@@ -20,8 +20,16 @@ pub enum FsType {
     Ext4,
     Xfs,
     Btrfs,
+    /// FAT32.
     Vfat,
     Swap,
+    Ext2,
+    Ext3,
+    F2fs,
+    Jfs,
+    Fat16,
+    Ntfs,
+    Exfat,
 }
 
 impl FsType {
@@ -32,7 +40,19 @@ impl FsType {
             FsType::Btrfs => "btrfs",
             FsType::Vfat => "vfat",
             FsType::Swap => "swap",
+            FsType::Ext2 => "ext2",
+            FsType::Ext3 => "ext3",
+            FsType::F2fs => "f2fs",
+            FsType::Jfs => "jfs",
+            FsType::Fat16 => "fat16",
+            FsType::Ntfs => "ntfs",
+            FsType::Exfat => "exfat",
         }
+    }
+
+    /// Can hold a Linux root filesystem (POSIX permissions, symlinks).
+    pub fn posix(&self) -> bool {
+        matches!(self, FsType::Ext4 | FsType::Ext3 | FsType::Ext2 | FsType::Xfs | FsType::Btrfs | FsType::F2fs | FsType::Jfs)
     }
 
     /// (program, args) to create the filesystem on `dev`.
@@ -40,10 +60,34 @@ impl FsType {
         let s = |x: &str| x.to_string();
         match self {
             FsType::Ext4 => (s("mkfs.ext4"), vec![s("-F"), s("-q"), s("-L"), s(label), s(dev)]),
+            FsType::Ext3 => (s("mkfs.ext3"), vec![s("-F"), s("-q"), s("-L"), s(label), s(dev)]),
+            FsType::Ext2 => (s("mkfs.ext2"), vec![s("-F"), s("-q"), s("-L"), s(label), s(dev)]),
             FsType::Xfs => (s("mkfs.xfs"), vec![s("-f"), s("-L"), s(label), s(dev)]),
             FsType::Btrfs => (s("mkfs.btrfs"), vec![s("-f"), s("-L"), s(label), s(dev)]),
-            FsType::Vfat => (s("mkfs.fat"), vec![s("-F"), s("32"), s("-n"), s(label), s(dev)]),
+            FsType::F2fs => (s("mkfs.f2fs"), vec![s("-f"), s("-l"), s(label), s(dev)]),
+            FsType::Jfs => (s("mkfs.jfs"), vec![s("-q"), s("-L"), s(label), s(dev)]),
+            FsType::Vfat => (s("mkfs.fat"), vec![s("-F"), s("32"), s("-n"), s(&label.chars().take(11).collect::<String>().to_uppercase()), s(dev)]),
+            FsType::Fat16 => (s("mkfs.fat"), vec![s("-F"), s("16"), s("-n"), s(&label.chars().take(11).collect::<String>().to_uppercase()), s(dev)]),
+            FsType::Ntfs => (s("mkfs.ntfs"), vec![s("-F"), s("-Q"), s("-L"), s(label), s(dev)]),
+            FsType::Exfat => (s("mkfs.exfat"), vec![s("-L"), s(label), s(dev)]),
             FsType::Swap => (s("mkswap"), vec![s("-f"), s("-L"), s(label), s(dev)]),
+        }
+    }
+
+    /// Debian package and binary that provide `mkfs`.
+    pub fn tool(&self) -> (&'static str, &'static str) {
+        match self {
+            FsType::Ext4 => ("mkfs.ext4", "e2fsprogs"),
+            FsType::Ext3 => ("mkfs.ext3", "e2fsprogs"),
+            FsType::Ext2 => ("mkfs.ext2", "e2fsprogs"),
+            FsType::Xfs => ("mkfs.xfs", "xfsprogs"),
+            FsType::Btrfs => ("mkfs.btrfs", "btrfs-progs"),
+            FsType::F2fs => ("mkfs.f2fs", "f2fs-tools"),
+            FsType::Jfs => ("mkfs.jfs", "jfsutils"),
+            FsType::Vfat | FsType::Fat16 => ("mkfs.fat", "dosfstools"),
+            FsType::Ntfs => ("mkfs.ntfs", "ntfs-3g"),
+            FsType::Exfat => ("mkfs.exfat", "exfatprogs"),
+            FsType::Swap => ("mkswap", "util-linux"),
         }
     }
 }
@@ -61,6 +105,83 @@ pub struct ManualEntry {
     /// Put this partition inside a LUKS2 container (needs `encryption.enabled`).
     #[serde(default)]
     pub encrypt: bool,
+    /// Filesystem label for the new filesystem (default depends on the role).
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// A partition the manual editor creates in free space.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ManualNew {
+    /// Byte offsets, 1 MiB aligned.
+    pub start: u64,
+    pub size: u64,
+    /// "/", "/boot", "/boot/efi", "/home", "swap", "bios_grub" (GPT + BIOS only) or "" (left unformatted).
+    #[serde(default)]
+    pub mountpoint: String,
+    #[serde(default)]
+    pub fs: Option<FsType>,
+    #[serde(default)]
+    pub encrypt: bool,
+    /// "primary" (default), "extended" (MBR) or "logical" (MBR, inside an extended partition).
+    #[serde(default)]
+    pub kind: String,
+    /// Filesystem label.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Copy the contents of this existing partition into the new one (GParted "paste").
+    #[serde(default)]
+    pub copy_of: Option<String>,
+    /// Partition flags to set ("boot", "esp", "lvm", "raid", "hidden", "msftdata", ...).
+    #[serde(default)]
+    pub flags: Vec<String>,
+}
+
+/// Resize and/or move an existing partition (new absolute position).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ManualResize {
+    pub partition: String,
+    pub start: u64,
+    pub size: u64,
+}
+
+/// Change the label of an existing filesystem (not formatted).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ManualLabel {
+    pub partition: String,
+    pub label: String,
+}
+
+/// Set or clear a partition flag on an existing partition.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ManualFlag {
+    pub partition: String,
+    pub flag: String,
+    pub on: bool,
+}
+
+/// Partition-table changes made by the manual editor (one disk).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct ManualEdit {
+    pub disk: String,
+    /// Write a fresh table ("gpt" | "msdos"): every existing partition on the disk is lost.
+    #[serde(default)]
+    pub new_table: Option<String>,
+    /// Existing partitions to delete (ignored with `new_table`).
+    #[serde(default)]
+    pub delete: Vec<String>,
+    #[serde(default)]
+    pub create: Vec<ManualNew>,
+    /// Shrink, grow or move existing partitions.
+    #[serde(default)]
+    pub resize: Vec<ManualResize>,
+    #[serde(default)]
+    pub labels: Vec<ManualLabel>,
+    #[serde(default)]
+    pub flags: Vec<ManualFlag>,
+    /// Existing partitions whose filesystem is checked/repaired.
+    #[serde(default)]
+    pub checks: Vec<String>,
 }
 
 /// Separate /home partition for automatic layouts (erase / alongside).
@@ -161,6 +282,9 @@ pub enum Partitioning {
         /// Disk for GRUB on BIOS systems (default: disk of "/").
         #[serde(default)]
         bootloader_disk: Option<String>,
+        /// Delete / create partitions first (visual editor).
+        #[serde(default)]
+        edit: Option<ManualEdit>,
     },
 }
 
@@ -392,8 +516,9 @@ impl InstallConfig {
                 errs.push("encryption passphrase cannot contain a line break".into());
             }
         }
-        if let Partitioning::Manual { entries, .. } = &self.partitioning {
-            if entries.iter().any(|e| e.encrypt) && !self.encryption.enabled {
+        if let Partitioning::Manual { entries, edit, .. } = &self.partitioning {
+            let new_enc = edit.as_ref().map(|e| e.create.iter().any(|c| c.encrypt)).unwrap_or(false);
+            if (entries.iter().any(|e| e.encrypt) || new_enc) && !self.encryption.enabled {
                 errs.push("a partition is marked for encryption but encryption is off".into());
             }
         }

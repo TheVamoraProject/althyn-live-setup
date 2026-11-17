@@ -34,6 +34,19 @@
         <file>assets/icons/user.svg</file>
         <file>assets/icons/wifi-off.svg</file>
         <file>assets/icons/wifi.svg</file>
+        <file>assets/icons/layers.svg</file>
+        <file>assets/icons/plus.svg</file>
+        <file>assets/icons/rotate-ccw.svg</file>
+        <file>assets/icons/table-2.svg</file>
+        <file>assets/icons/trash-2.svg</file>
+        <file>assets/icons/undo-2.svg</file>
+        <file>assets/icons/info.svg</file>
+        <file>assets/icons/x.svg</file>
+        <file>assets/icons/flag.svg</file>
+        <file>assets/icons/tag.svg</file>
+        <file>assets/icons/clipboard-paste.svg</file>
+        <file>assets/icons/copy.svg</file>
+        <file>assets/icons/arrow-left-right.svg</file>
         <file>assets/fonts/inter/Inter-Regular.ttf</file>
         <file>assets/fonts/inter/Inter-Medium.ttf</file>
         <file>assets/fonts/inter/Inter-SemiBold.ttf</file>

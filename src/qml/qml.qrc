@@ -4,5 +4,6 @@
         <file>WelcomeScreen.qml</file>
         <file>InstallerFlow.qml</file>
         <file>Icon.qml</file>
+        <file>PartModel.js</file>
     </qresource>
 </RCC>
