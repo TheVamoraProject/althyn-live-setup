@@ -23,7 +23,7 @@ Item {
     property var controller: null
     property string locale: "en_US.UTF-8"
     property string kind: "install"            // "install" | "oem"
-    property string oemSession: "vamora"
+    property string oemSession: "session.vamora.althyn"
     /// Emitted when "back" is pressed on the first installer page.
     signal exitBack()
 
@@ -44,7 +44,7 @@ Item {
     readonly property color warn:   soft
 
     // ── collected choices ───────────────────────────────────────────────
-    property string installType: "normal"      // "normal" | "oem"
+    property string installType: "oem"        // "normal" | "oem"
     property string method: "erase"            // "erase" | "alongside" | "manual"
     property string diskPath: ""
     property bool   swapEnabled: true

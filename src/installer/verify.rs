@@ -21,6 +21,14 @@ pub fn parse_fstab(text: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// True if a generated grub.cfg requests `splash` on any kernel line.
+pub fn grub_cfg_has_splash(text: &str) -> bool {
+    text.lines().any(|l| {
+        let t = l.trim();
+        t.starts_with("linux") && t.split_whitespace().any(|a| a == "splash")
+    })
+}
+
 /// grub.cfg must contain a bootable entry that names the root device.
 pub fn grub_cfg_problem(text: &str, root_ids: &[String]) -> Option<String> {
     if !text.contains("menuentry") {
@@ -154,6 +162,13 @@ pub fn verify_target(rn: &Runner, t: &Target, cfg: &InstallConfig, plan: &Plan, 
         r.warn(format!("grub.cfg boots the root by device name ({}), not by UUID; it breaks if disks are reordered", root_ids[1]));
     }
 
+    // Plymouth's boot animation is only shown when the kernel line asks for it.
+    if (t.exists("/usr/bin/plymouth") || t.exists("/usr/share/plymouth/themes/vamora/vamora.plymouth"))
+        && !grub_cfg_has_splash(&gc)
+    {
+        r.warn("grub.cfg has no `splash` kernel parameter: the boot animation will not show");
+    }
+
     // 4. boot code
     match &plan.boot {
         BootTarget::Efi => {
@@ -249,6 +264,14 @@ mod tests {
         assert!(grub_cfg_problem("menuentry x {\n linux /v\n}\n", &[]).unwrap().contains("initramfs"));
         // mapper path for encrypted root
         assert_eq!(grub_cfg_problem("menuentry x {\n linux /v root=/dev/mapper/althyn-root\n initrd /i\n}\n", &["/dev/mapper/althyn-root".into()]), None);
+    }
+
+    #[test]
+    fn grub_splash_detection() {
+        assert!(grub_cfg_has_splash("linux /v root=UUID=abc ro quiet splash\n"));
+        assert!(grub_cfg_has_splash("linuxefi /v root=UUID=abc ro quiet splash\n"));
+        assert!(!grub_cfg_has_splash("linux /v root=UUID=abc ro quiet\n"));
+        assert!(!grub_cfg_has_splash("linux /v root=UUID=abc ro nosplash\n"));
     }
 
     #[test]

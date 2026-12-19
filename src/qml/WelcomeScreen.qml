@@ -28,7 +28,7 @@ Window {
             // First boot after an OEM install: go straight to the setup pages.
             var info = {}
             try { info = JSON.parse(controller.oem_info_json()) } catch (e) {}
-            installFlow.oemSession = info.session || "vamora"
+            installFlow.oemSession = info.session || "session.vamora.althyn"
             oemStartTimer.start()
         } else if (controller.has_flag("--install")) {
             // `althyn-setup --install`: skip the welcome pages, open the installer.

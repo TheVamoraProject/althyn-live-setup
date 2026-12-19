@@ -129,6 +129,15 @@ fn main() {
 #[cfg(feature = "ui")]
 fn ui_main() {
     use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+    // The live welcome/installer only belongs to the live medium and to the
+    // OEM first boot (which is detected by /etc/althyn/oem-pending). On a
+    // normally installed system the binary stays around (the session runner
+    // still calls it on a user's first login), so exit before creating any
+    // window: the installed desktop should start straight away.
+    if althyn_live_setup::installer::sys::boot_mode() == "installed" {
+        eprintln!("althyn-setup: installed system, live setup skipped");
+        return;
+    }
     let mut app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
 

@@ -382,7 +382,8 @@ fn default_hostname() -> String {
     "althyn".into()
 }
 fn default_session() -> String {
-    "vamora".into()
+    // The session VamoraOS boots by default (GDM's DefaultSession).
+    "session.vamora.althyn".into()
 }
 
 /// Settings collected on an OEM first boot (applied by `--oem-finish`).

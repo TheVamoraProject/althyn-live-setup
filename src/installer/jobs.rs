@@ -23,10 +23,33 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const OEM_USER: &str = "althyn-oem";
+/// Desktop entries and the old installer that only make sense in the live
+/// session: the installed system should not offer to install VamoraOS again.
+pub const LIVE_ONLY_FILES: &[&str] = &[
+    "/etc/skel/Desktop/install.desktop",
+    "/etc/skel/Desktop/.favorites/install.desktop",
+    "/etc/skel/.VamoraSys/althyn/dock/contents/app.vamora.install.desktop",
+    "/usr/local/share/applications/install.desktop",
+    "/usr/share/applications/install.desktop",
+    "/usr/local/bin/vaminstall",
+];
 pub const LIVE_PACKAGES: &[&str] = &[
     "live-boot", "live-boot-initramfs-tools", "live-boot-doc", "live-config", "live-config-systemd",
     "live-config-sysvinit", "live-config-doc", "live-tools", "live-task-localisation",
 ];
+
+/// Fallback /etc/default/grub for images that ship neither it nor
+/// /usr/share/grub/default/grub. `splash` is required for the Plymouth boot
+/// animation to appear on the installed system.
+pub const DEFAULT_GRUB: &str = "\
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=5
+GRUB_DISTRIBUTOR=\"VamoraOS\"
+GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"
+GRUB_CMDLINE_LINUX=\"\"
+GRUB_BACKGROUND=\"/etc/VamoraSys/wallpapers/background.jpg\"
+GRUB_DISABLE_OS_PROBER=true
+";
 /// Size in bytes of a block device or file.
 fn sys_size(path: &str) -> u64 {
     use std::io::Seek;
@@ -155,6 +178,45 @@ pub fn apply_timezone(rn: &Runner, t: &Target, tz: &str) -> Res<()> {
     t.write(rn, "/etc/timezone", &format!("{zone}\n"), 0o644)?;
     // Hardware clock in UTC.
     t.write(rn, "/etc/adjtime", "0.0 0 0.0\n0\nUTC\n", 0o644)?;
+    Ok(())
+}
+
+/// Drop one app tile (`id`) from a Vamora homescreen `layout.json`.
+pub fn remove_layout_tile(path: impl AsRef<Path>, id: &str) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?).map_err(std::io::Error::other)?;
+    let pages = v.get_mut("pages").and_then(|p| p.as_array_mut());
+    let Some(pages) = pages else { return Ok(()) };
+    for pg in pages {
+        if let Some(items) = pg.get_mut("items").and_then(|i| i.as_array_mut()) {
+            items.retain(|it| it.get("id").and_then(|x| x.as_str()) != Some(id));
+        }
+    }
+    std::fs::write(path, serde_json::to_string(&v).map_err(std::io::Error::other)?)
+}
+
+/// Patch Debian's GRUB scripts in the target so the menu entry says just
+/// "VamoraOS" (10_linux normally appends " GNU/Linux" to GRUB_DISTRIBUTOR)
+/// and the desktop-base colors are kept when GRUB_BACKGROUND is set.
+pub fn patch_grub_scripts(t: &Target, rn: &Runner) -> Res<()> {
+    const PATCHES: &[(&str, &str, &str)] = &[
+        ("/etc/grub.d/10_linux", "Ubuntu|*GNU/Linux)", "Ubuntu|VamoraOS|*GNU/Linux)"),
+        ("/etc/grub.d/20_linux_xen", "OS=\"${GRUB_DISTRIBUTOR} GNU/Linux\"", "OS=\"${GRUB_DISTRIBUTOR}\""),
+        (
+            "/etc/grub.d/05_debian_theme",
+            "set_background_image \"${GRUB_BACKGROUND}\" || set_default_theme",
+            "set_background_image \"${GRUB_BACKGROUND}\" \"${COLOR_NORMAL}\" \"${COLOR_HIGHLIGHT}\" || set_default_theme",
+        ),
+    ];
+    for (path, old, new) in PATCHES {
+        if !t.exists(path) {
+            continue;
+        }
+        let content = t.read(path);
+        if content.contains(old) && !content.contains(new) {
+            t.write(rn, path, &content.replace(old, new), 0o755)?;
+        }
+    }
     Ok(())
 }
 
@@ -1364,7 +1426,31 @@ impl Install {
             for f in ["/etc/sudoers.d/live"] {
                 let _ = std::fs::remove_file(t.path(f));
             }
+            // Live-only installer launchers and the old installer binary. The
+            // setup app itself stays: the OEM first boot still runs it.
+            for f in LIVE_ONLY_FILES {
+                let _ = std::fs::remove_file(t.path(f));
+            }
+            for skel in ["/etc/skel/.VamoraSys/althyn/homescreen/layout.json"] {
+                let _ = remove_layout_tile(t.path(skel), "install.desktop");
+            }
+            // Homes created earlier by the users/oem-prepare jobs (copied from
+            // /etc/skel before the entries above were removed).
+            if let Ok(rd) = std::fs::read_dir(t.path("/home")) {
+                for home in rd.flatten() {
+                    for rel in [
+                        "Desktop/install.desktop",
+                        "Desktop/.favorites/install.desktop",
+                        ".VamoraSys/althyn/dock/contents/app.vamora.install.desktop",
+                    ] {
+                        let _ = std::fs::remove_file(home.path().join(rel));
+                    }
+                    let _ = remove_layout_tile(home.path().join(".VamoraSys/althyn/homescreen/layout.json"), "install.desktop");
+                }
+            }
             let _ = std::fs::remove_dir_all(t.path("/etc/live"));
+        } else {
+            self.rn.log(format!("[dry-run] remove {}", LIVE_ONLY_FILES.join(" ")));
         }
         Ok(())
     }
@@ -1391,21 +1477,49 @@ impl Install {
         if !t.has_program("grub-install") && !rn.dry_run {
             return Err("GRUB is not installed in the system image (add grub-efi-amd64 / grub-efi-arm64 and grub-pc to the live image)".into());
         }
-        // /etc/default/grub tweaks
+        // /etc/default/grub is normally created by the Debian installer, which a
+        // live image never runs. Without it `update-grub` writes a kernel line
+        // with no `quiet splash`, so the installed system boots to a text
+        // console instead of the Plymouth boot animation. Create it from the
+        // packaged template when missing, and make sure `splash` is requested
+        // whenever Plymouth is installed.
         let gd = "/etc/default/grub";
-        if t.exists(gd) {
-            let mut c = t.read(gd);
-            if self.plan.other_os {
-                c = set_shell_var(&c, "GRUB_DISABLE_OS_PROBER", "false");
-            }
-            if !self.cfg.advanced.kernel_params.trim().is_empty() {
-                c = packages::append_cmdline(&c, &self.cfg.advanced.kernel_params);
-            }
-            if let Some(to) = self.cfg.advanced.grub_timeout {
-                c = set_shell_var(&c, "GRUB_TIMEOUT", &to.to_string());
-            }
-            t.write(&rn, gd, &c, 0o644)?;
+        let mut c = if t.exists(gd) {
+            t.read(gd)
+        } else if t.exists("/usr/share/grub/default/grub") {
+            t.read("/usr/share/grub/default/grub")
+        } else {
+            DEFAULT_GRUB.to_string()
+        };
+        let plymouth = t.exists("/usr/bin/plymouth") || t.exists("/usr/share/plymouth/themes/vamora/vamora.plymouth");
+        let splash_disabled = c.contains("nosplash")
+            || c.contains("plymouth.enable=0")
+            || self.cfg.advanced.kernel_params.contains("nosplash")
+            || self.cfg.advanced.kernel_params.contains("plymouth.enable=0");
+        if plymouth && !splash_disabled {
+            c = packages::append_cmdline(&c, "quiet splash");
         }
+        if self.plan.other_os {
+            c = set_shell_var(&c, "GRUB_DISABLE_OS_PROBER", "false");
+        }
+        // Brand the installed menu: `GRUB_DISTRIBUTOR` names the entry and a
+        // set `GRUB_BACKGROUND` replaces desktop-base's Debian wallpaper.
+        c = set_shell_var(&c, "GRUB_DISTRIBUTOR", "\"VamoraOS\"");
+        let has_background = c.lines().any(|l| {
+            let t = l.trim_start();
+            !t.starts_with('#') && t.starts_with("GRUB_BACKGROUND=")
+        });
+        if !has_background && t.exists("/etc/VamoraSys/wallpapers/background.jpg") {
+            c = set_shell_var(&c, "GRUB_BACKGROUND", "\"/etc/VamoraSys/wallpapers/background.jpg\"");
+        }
+        patch_grub_scripts(&t, &rn)?;
+        if !self.cfg.advanced.kernel_params.trim().is_empty() {
+            c = packages::append_cmdline(&c, &self.cfg.advanced.kernel_params);
+        }
+        if let Some(to) = self.cfg.advanced.grub_timeout {
+            c = set_shell_var(&c, "GRUB_TIMEOUT", &to.to_string());
+        }
+        t.write(&rn, gd, &c, 0o644)?;
         match self.plan.boot.clone() {
             BootTarget::Efi => {
                 let target = self.facts.grub_efi_target()?;
@@ -1621,6 +1735,30 @@ mod tests {
         let c = "GRUB_TIMEOUT=5\n#GRUB_DISABLE_OS_PROBER=true\n";
         assert_eq!(set_shell_var(c, "GRUB_DISABLE_OS_PROBER", "false"), "GRUB_TIMEOUT=5\nGRUB_DISABLE_OS_PROBER=false\n");
         assert!(set_shell_var("A=1\n", "B", "2").ends_with("B=2\n"));
+    }
+
+    #[test]
+    fn grub_branding_scripts_are_patched() {
+        let root = std::env::temp_dir().join(format!("althyn-grub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("etc/grub.d")).unwrap();
+        std::fs::write(root.join("etc/grub.d/10_linux"), "case ${GRUB_DISTRIBUTOR} in\n    Ubuntu|*GNU/Linux)\n").unwrap();
+        std::fs::write(root.join("etc/grub.d/20_linux_xen"), "  OS=\"${GRUB_DISTRIBUTOR} GNU/Linux\"\n").unwrap();
+        std::fs::write(root.join("etc/grub.d/05_debian_theme"), "\tset_background_image \"${GRUB_BACKGROUND}\" || set_default_theme\n").unwrap();
+        let rn = Runner::new(false, Arc::new(Emitter::new(Box::new(std::io::sink()))));
+        let t = Target::new(&root);
+        patch_grub_scripts(&t, &rn).unwrap();
+        let a = std::fs::read_to_string(root.join("etc/grub.d/10_linux")).unwrap();
+        assert!(a.contains("Ubuntu|VamoraOS|*GNU/Linux)"), "{a}");
+        let b = std::fs::read_to_string(root.join("etc/grub.d/20_linux_xen")).unwrap();
+        assert!(b.contains("OS=\"${GRUB_DISTRIBUTOR}\""), "{b}");
+        let c = std::fs::read_to_string(root.join("etc/grub.d/05_debian_theme")).unwrap();
+        assert!(c.contains("\"${COLOR_NORMAL}\" \"${COLOR_HIGHLIGHT}\""), "{c}");
+        // Idempotent.
+        patch_grub_scripts(&t, &rn).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("etc/grub.d/10_linux")).unwrap(), a);
+        assert_eq!(std::fs::read_to_string(root.join("etc/grub.d/05_debian_theme")).unwrap(), c);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
