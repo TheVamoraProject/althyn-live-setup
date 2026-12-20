@@ -978,7 +978,7 @@ Window {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 12
-            text: installFlow.T("Shut down instead")
+            text: installFlow.tx("Shut down instead")
             font.family: "Inter"; font.pixelSize: 12; font.underline: true
             color: shutdownMouse.containsMouse ? root.ink : root.soft
             MouseArea {

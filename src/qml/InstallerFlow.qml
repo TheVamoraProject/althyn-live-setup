@@ -33,8 +33,8 @@ Item {
     readonly property bool rtl: I18n.isRtl(locale)
     LayoutMirroring.enabled: rtl
     LayoutMirroring.childrenInherit: true
-    function T(s) { return I18n.tr(flow.locale, s) }
-    function F(s) { return I18n.fmt(I18n.tr(flow.locale, s), Array.prototype.slice.call(arguments, 1)) }
+    function tx(s) { return I18n.tr(flow.locale, s) }
+    function fx(s) { return I18n.fmt(I18n.tr(flow.locale, s), Array.prototype.slice.call(arguments, 1)) }
 
     readonly property real gib: 1024 * 1024 * 1024
     // Theme + accent are pushed in by WelcomeScreen from VamoraSys
@@ -231,8 +231,8 @@ Item {
 
     function variantsFor(code) {
         for (var i = 0; i < keyboards.length; ++i)
-            if (keyboards[i].code === code) return [{ code: "", name: flow.T("Default") }].concat(keyboards[i].variants)
-        return [{ code: "", name: flow.T("Default") }]
+            if (keyboards[i].code === code) return [{ code: "", name: flow.tx("Default") }].concat(keyboards[i].variants)
+        return [{ code: "", name: flow.tx("Default") }]
     }
 
     // ── helper-task plumbing ────────────────────────────────────────────
@@ -263,7 +263,7 @@ Item {
                 d.free.forEach(function (f) {
                     if (f.start >= p.end && f.start - p.end <= 16 * 1048576 && f.size >= 64 * 1048576) { fk = "free:" + f.start; fsz = f.size; usedFree[fk] = true }
                 })
-                out.push({ key: "part:" + p.path, text: flow.F("Shrink {0}", p.path), sub: p.fstype + ", " + gibText(p.size), min: minGive, max: maxGive + fsz,
+                out.push({ key: "part:" + p.path, text: flow.fx("Shrink {0}", p.path), sub: p.fstype + ", " + gibText(p.size), min: minGive, max: maxGive + fsz,
                            start: p.start, size: p.size, freeKey: fk, freeSize: fsz,
                            label: (p.os && p.os.name ? p.os.name : p.path.replace("/dev/", "")) })
             }
@@ -271,7 +271,7 @@ Item {
         d.free.forEach(function (f) {
             var k = "free:" + f.start
             if (f.size >= minGive && !usedFree[k])
-                out.push({ key: k, text: flow.T("Use free space"), sub: gibText(f.size), min: minGive, max: f.size, start: f.start, size: f.size, freeKey: "", freeSize: 0, label: flow.T("Free space") })
+                out.push({ key: k, text: flow.tx("Use free space"), sub: gibText(f.size), min: minGive, max: f.size, start: f.start, size: f.size, freeKey: "", freeSize: 0, label: flow.tx("Free space") })
         })
         return out
     }
@@ -315,8 +315,8 @@ Item {
         d.free.forEach(function (f) {
             if (f.size < 64 * 1048576) return
             var fk = "free:" + f.start, o = ok[fk] || ok[groupOf[fk]]
-            segs.push({ key: fk, kind: "free", start: f.start, size: f.size, title: flow.T("Free space"), fam: "free", isOs: false, dev: "", fstype: "",
-                        canUse: !!o, groupKey: groupOf[fk] ? groupOf[fk] : fk, reason: o ? "" : flow.T("Too small (12 GiB needed).") })
+            segs.push({ key: fk, kind: "free", start: f.start, size: f.size, title: flow.tx("Free space"), fam: "free", isOs: false, dev: "", fstype: "",
+                        canUse: !!o, groupKey: groupOf[fk] ? groupOf[fk] : fk, reason: o ? "" : flow.tx("Too small (12 GiB needed).") })
         })
         segs.sort(function (a, b) { return a.start - b.start })
         var tot = 0
@@ -424,7 +424,7 @@ Item {
     // Add one operation. Returns "" or the reason it is not possible.
     function edPush(op) {
         var d = currentDisk()
-        if (!d) return flow.T("Choose a disk.")
+        if (!d) return flow.tx("Choose a disk.")
         var other = edOtherDirty()
         if (other !== "") return "Clear the pending operations on " + other + " first: one disk at a time."
         var ops = (edOps[d.path] ? edOps[d.path] : []).concat([op])
@@ -600,20 +600,20 @@ Item {
         if (fwdBlocked) return
         var id = pageId
         if (id === "region") {
-            if (country === "") { regionError = flow.T("Choose a country or region."); return }
+            if (country === "") { regionError = flow.tx("Choose a country or region."); return }
             pageIndex++
             return
         }
         if (id === "theme") { pageIndex++; startInstall(); return }
         if (id === "disk") {
-            if (method !== "manual" && diskPath === "") { planError = flow.T("Choose a disk."); return }
+            if (method !== "manual" && diskPath === "") { planError = flow.tx("Choose a disk."); return }
             planError = ""
             pageIndex++
             return
         }
         if (id === "options") {
-            if (needPass && encPass.length < 8) { planError = flow.T("Encryption passphrase: at least 8 characters."); return }
-            if (needPass && encPass !== encPass2) { planError = flow.T("The encryption passphrases do not match."); return }
+            if (needPass && encPass.length < 8) { planError = flow.tx("Encryption passphrase: at least 8 characters."); return }
+            if (needPass && encPass !== encPass2) { planError = flow.tx("The encryption passphrases do not match."); return }
             planning = true; planError = ""; planResult = null
             controller.start_task("plan", configJson())
             pollTimer.start()
@@ -621,11 +621,11 @@ Item {
             return
         }
         if (id === "account") {
-            if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(username)) { accountError = flow.T("Username: lowercase letters, digits, - and _ only."); return }
-            if (password.length === 0) { accountError = flow.T("Enter a password."); return }
-            if (password !== password2) { accountError = flow.T("Passwords do not match."); return }
-            if (!/^[A-Za-z0-9-]{1,63}$/.test(hostname)) { accountError = flow.T("Invalid computer name."); return }
-            if (fullName.indexOf(":") >= 0 || fullName.indexOf(",") >= 0) { accountError = flow.T("Full name cannot contain ':' or ','."); return }
+            if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(username)) { accountError = flow.tx("Username: lowercase letters, digits, - and _ only."); return }
+            if (password.length === 0) { accountError = flow.tx("Enter a password."); return }
+            if (password !== password2) { accountError = flow.tx("Passwords do not match."); return }
+            if (!/^[A-Za-z0-9-]{1,63}$/.test(hostname)) { accountError = flow.tx("Invalid computer name."); return }
+            if (fullName.indexOf(":") >= 0 || fullName.indexOf(",") >= 0) { accountError = flow.tx("Full name cannot contain ':' or ','."); return }
             accountError = ""
             if (kind === "oem") { pageIndex++; return }
         }
@@ -827,16 +827,16 @@ Item {
                 OptionCard {
                     width: 320; height: 190
                     icon: "laptop"
-                    title: flow.T("Normal installation")
-                    desc: flow.T("Choose keyboard, timezone and create your account now.")
+                    title: flow.tx("Normal installation")
+                    desc: flow.tx("Choose keyboard, timezone and create your account now.")
                     sel: flow.installType === "normal"
                     onClicked: flow.installType = "normal"
                 }
                 OptionCard {
                     width: 320; height: 190
                     icon: "package"
-                    title: flow.T("OEM installation")
-                    desc: flow.T("Install now. The first boot asks for language, keyboard, timezone and account. For a computer you will sell or give away.")
+                    title: flow.tx("OEM installation")
+                    desc: flow.tx("Install now. The first boot asks for language, keyboard, timezone and account. For a computer you will sell or give away.")
                     sel: flow.installType === "oem"
                     onClicked: flow.installType = "oem"
                 }
@@ -852,7 +852,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 13; color: flow.soft
-                text: flow.probing ? flow.T("Looking for disks…")
+                text: flow.probing ? flow.tx("Looking for disks…")
                     : flow.probeError !== "" ? flow.probeError
                     : flow.probe ? (flow.probe.hardware.cpu.model + " (" + flow.probe.hardware.cpu.threads + " threads)  ·  RAM " + flow.gibText(flow.probe.system.ram)
                         + (flow.probe.hardware.gpus.length ? "  ·  " + flow.probe.hardware.gpus.map(function (g) { return g.name }).join(", ") : "")
@@ -861,9 +861,9 @@ Item {
                         + "  ·  " + flow.usableDisks().length + " disk" + (flow.usableDisks().length === 1 ? "" : "s")) : ""
             }
             Text { id: diskHead; anchors.top: sysInfo.bottom; anchors.topMargin: 14; anchors.left: parent.left; anchors.leftMargin: 4
-                   text: flow.T("Disk"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
+                   text: flow.tx("Disk"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
             Chip { anchors.verticalCenter: diskHead.verticalCenter; anchors.right: parent.horizontal; x: parent.width / 2 - width - 16
-                   label: flow.T("Rescan"); icon: "refresh-cw"; onClicked: flow.startProbe() }
+                   label: flow.tx("Rescan"); icon: "refresh-cw"; onClicked: flow.startProbe() }
             ListView {
                 id: diskList
                 anchors.top: diskHead.bottom; anchors.topMargin: 14
@@ -882,15 +882,15 @@ Item {
                 }
             }
             Text { id: methodHead; anchors.top: sysInfo.bottom; anchors.topMargin: 14; x: parent.width / 2 + 16
-                   text: flow.T("Method"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
+                   text: flow.tx("Method"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
             Column {
                 anchors.top: methodHead.bottom; anchors.topMargin: 14
                 x: parent.width / 2 + 12
                 width: parent.width / 2 - 12
                 spacing: 3
-                PickRow { icon: "eraser"; title: flow.T("Erase disk"); subtitle: flow.T("recommended"); sel: flow.method === "erase"; onClicked: flow.method = "erase" }
-                PickRow { icon: "columns-2"; title: flow.T("Install alongside"); subtitle: flow.T("keep other systems"); sel: flow.method === "alongside"; onClicked: flow.method = "alongside" }
-                PickRow { icon: "sliders-horizontal"; title: flow.T("Manual"); subtitle: flow.T("create, delete, format"); sel: flow.method === "manual"; onClicked: flow.method = "manual" }
+                PickRow { icon: "eraser"; title: flow.tx("Erase disk"); subtitle: flow.tx("recommended"); sel: flow.method === "erase"; onClicked: flow.method = "erase" }
+                PickRow { icon: "columns-2"; title: flow.tx("Install alongside"); subtitle: flow.tx("keep other systems"); sel: flow.method === "alongside"; onClicked: flow.method = "alongside" }
+                PickRow { icon: "sliders-horizontal"; title: flow.tx("Manual"); subtitle: flow.tx("create, delete, format"); sel: flow.method === "manual"; onClicked: flow.method = "manual" }
             }
         }
 
@@ -916,15 +916,15 @@ Item {
             Column {
                 visible: flow.method === "erase"
                 width: parent.width; spacing: 12
-                Body { width: parent.width; text: flow.F("Everything on {0} will be erased and replaced with a boot partition, the system and swap.", flow.diskPath) }
+                Body { width: parent.width; text: flow.fx("Everything on {0} will be erased and replaced with a boot partition, the system and swap.", flow.diskPath) }
                 CheckRow {
                     width: parent.width
-                    label: flow.probe ? flow.F("Create a swap partition, sized from your RAM ({0} for this computer)", flow.gibText(flow.probe.system.swap_preview)) : flow.T("Create a swap partition, sized from your RAM")
+                    label: flow.probe ? flow.fx("Create a swap partition, sized from your RAM ({0} for this computer)", flow.gibText(flow.probe.system.swap_preview)) : flow.tx("Create a swap partition, sized from your RAM")
                     checked: flow.swapEnabled; onToggled: flow.swapEnabled = value
                 }
                 CheckRow {
                     width: parent.width
-                    label: flow.T("Make swap large enough for hibernation")
+                    label: flow.tx("Make swap large enough for hibernation")
                     dim: !flow.swapEnabled
                     checked: flow.swapHibernate; onToggled: flow.swapHibernate = value
                 }
@@ -983,13 +983,13 @@ Item {
                 Body {
                     width: parent.width
                     visible: flow.alongsideOptions().length === 0
-                    text: flow.T("Nothing on this disk can be shrunk or used. It needs an unmounted ext4 or NTFS partition with room to spare, or at least 12 GiB unallocated.")
+                    text: flow.tx("Nothing on this disk can be shrunk or used. It needs an unmounted ext4 or NTFS partition with room to spare, or at least 12 GiB unallocated.")
                 }
                 // detected systems
                 Flow {
                     width: parent.width; spacing: 8
                     visible: alongCol.detected.length > 0
-                    Text { text: flow.T("Found on this disk"); font.family: "Inter"; font.pixelSize: 13; color: flow.soft; height: 26; verticalAlignment: Text.AlignVCenter }
+                    Text { text: flow.tx("Found on this disk"); font.family: "Inter"; font.pixelSize: 13; color: flow.soft; height: 26; verticalAlignment: Text.AlignVCenter }
                     Repeater {
                         model: alongCol.detected
                         Rectangle {
@@ -1090,9 +1090,9 @@ Item {
                         font.family: "Inter"; font.pixelSize: 13; color: flow.ink
                         readonly property var o: alongCol.sel
                         text: !o ? "" : o.key.indexOf("part:") === 0
-                            ? flow.F("VamoraOS gets {0}", flow.gibText(flow.alongsideGiB * flow.gib)) + (o.freeSize > 0 && flow.alongsideGiB * flow.gib > o.freeSize + 1048576 ? " (" + flow.F("{0} free + {1} from {2}", flow.gibText(o.freeSize), flow.gibText(flow.alongsideGiB * flow.gib - o.freeSize), o.label) + ")" : "")
-                              + ".  " + flow.F("{0} keeps {1}.", o.label, flow.gibText(o.size - Math.max(0, flow.alongsideGiB * flow.gib - o.freeSize)))
-                            : flow.F("VamoraOS gets {0} of the free space.", flow.gibText(flow.alongsideGiB * flow.gib))
+                            ? flow.fx("VamoraOS gets {0}", flow.gibText(flow.alongsideGiB * flow.gib)) + (o.freeSize > 0 && flow.alongsideGiB * flow.gib > o.freeSize + 1048576 ? " (" + flow.fx("{0} free + {1} from {2}", flow.gibText(o.freeSize), flow.gibText(flow.alongsideGiB * flow.gib - o.freeSize), o.label) + ")" : "")
+                              + ".  " + flow.fx("{0} keeps {1}.", o.label, flow.gibText(o.size - Math.max(0, flow.alongsideGiB * flow.gib - o.freeSize)))
+                            : flow.fx("VamoraOS gets {0} of the free space.", flow.gibText(flow.alongsideGiB * flow.gib))
                     }
                     Row {
                         anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 6
@@ -1110,7 +1110,7 @@ Item {
                 Body {
                     width: parent.width; font.pixelSize: 12; color: flow.soft
                     visible: alongCol.sel !== null && alongCol.sel.key.indexOf("part:") === 0
-                    text: flow.T("Back up important files first. The partition is checked and resized in place; Windows may run a disk check on its next start.")
+                    text: flow.tx("Back up important files first. The partition is checked and resized in place; Windows may run a disk check on its next start.")
                 }
             }
 
@@ -1119,26 +1119,26 @@ Item {
                 width: parent.width; spacing: 10
                 Row {
                     spacing: 8
-                    Text { text: flow.T("Filesystem"); font.family: "Inter"; font.pixelSize: 14; color: flow.ink; anchors.verticalCenter: parent.verticalCenter; width: 90 }
+                    Text { text: flow.tx("Filesystem"); font.family: "Inter"; font.pixelSize: 14; color: flow.ink; anchors.verticalCenter: parent.verticalCenter; width: 90 }
                     Repeater {
                         model: flow.fsCycle
                         Chip { label: modelData; on: flow.rootFs === modelData; onClicked: flow.rootFs = modelData }
                     }
                 }
-                CheckRow { width: parent.width; label: flow.T("Keep /home on a separate partition (survives a reinstall)"); checked: flow.homeEnabled; onToggled: flow.homeEnabled = value }
+                CheckRow { width: parent.width; label: flow.tx("Keep /home on a separate partition (survives a reinstall)"); checked: flow.homeEnabled; onToggled: flow.homeEnabled = value }
                 Row {
                     visible: flow.homeEnabled
                     spacing: 8
                     Text { text: "/home filesystem"; font.family: "Inter"; font.pixelSize: 14; color: flow.ink; anchors.verticalCenter: parent.verticalCenter; width: 130 }
-                    Chip { label: flow.T("same as root"); on: flow.homeFs === ""; onClicked: flow.homeFs = "" }
+                    Chip { label: flow.tx("same as root"); on: flow.homeFs === ""; onClicked: flow.homeFs = "" }
                     Repeater {
                         model: flow.fsCycle
                         Chip { label: modelData; on: flow.homeFs === modelData; onClicked: flow.homeFs = modelData }
                     }
                 }
-                CheckRow { width: parent.width; label: flow.T("Encrypt the disk (LUKS2). You type a passphrase at every start."); checked: flow.encryptEnabled; onToggled: flow.encryptEnabled = value }
-                Field { visible: flow.encryptEnabled; width: Math.min(parent.width, 420); icon: "lock"; placeholderText: flow.T("Encryption passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass = text }
-                Field { visible: flow.encryptEnabled; width: Math.min(parent.width, 420); icon: "lock"; placeholderText: flow.T("Repeat passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass2 = text }
+                CheckRow { width: parent.width; label: flow.tx("Encrypt the disk (LUKS2). You type a passphrase at every start."); checked: flow.encryptEnabled; onToggled: flow.encryptEnabled = value }
+                Field { visible: flow.encryptEnabled; width: Math.min(parent.width, 420); icon: "lock"; placeholderText: flow.tx("Encryption passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass = text }
+                Field { visible: flow.encryptEnabled; width: Math.min(parent.width, 420); icon: "lock"; placeholderText: flow.tx("Repeat passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass2 = text }
             }
             }
             }
@@ -1155,12 +1155,12 @@ Item {
                     width: Math.min(parent.width, 560); spacing: 12
                     Row {
                         spacing: 10; anchors.horizontalCenter: parent.horizontalCenter
-                        Chip { icon: "sliders-horizontal"; label: flow.T("Open partition editor"); on: true; onClicked: flow.edOpen = true }
+                        Chip { icon: "sliders-horizontal"; label: flow.tx("Open partition editor"); on: true; onClicked: flow.edOpen = true }
                     }
                     Body {
                         width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 13; color: flow.soft
-                        text: editor.pend.length === 0 ? flow.T("No changes yet. Existing partitions are kept; choose where / goes.")
-                                                      : flow.F("{0} pending operation(s) on {1}. They are applied when the installation starts.", editor.pend.length, flow.diskPath.replace("/dev/", ""))
+                        text: editor.pend.length === 0 ? flow.tx("No changes yet. Existing partitions are kept; choose where / goes.")
+                                                      : flow.fx("{0} pending operation(s) on {1}. They are applied when the installation starts.", editor.pend.length, flow.diskPath.replace("/dev/", ""))
                     }
                     Repeater {
                         model: flow.edMounts().length ? flow.edLayouts.reduce(function (a, x) { return a.concat(x.L.parts.filter(function (p) { return p.mp !== "" }).map(function (p) { return { d: x.disk.path.replace("/dev/", ""), p: p } })) }, []) : []
@@ -1178,8 +1178,8 @@ Item {
                             Text { text: modelData; font.family: "Inter"; font.pixelSize: 12; color: flow.soft; width: Math.min(implicitWidth, 520); elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
                         }
                     }
-                    Field { visible: flow.anyManualEncrypt; anchors.horizontalCenter: parent.horizontalCenter; width: 320; icon: "lock"; placeholderText: flow.T("Encryption passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass = text }
-                    Field { visible: flow.anyManualEncrypt; anchors.horizontalCenter: parent.horizontalCenter; width: 320; icon: "lock"; placeholderText: flow.T("Repeat passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass2 = text }
+                    Field { visible: flow.anyManualEncrypt; anchors.horizontalCenter: parent.horizontalCenter; width: 320; icon: "lock"; placeholderText: flow.tx("Encryption passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass = text }
+                    Field { visible: flow.anyManualEncrypt; anchors.horizontalCenter: parent.horizontalCenter; width: 320; icon: "lock"; placeholderText: flow.tx("Repeat passphrase"); echoMode: TextInput.Password; onTextChanged: flow.encPass2 = text }
                 }
             }
 
@@ -1190,7 +1190,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 visible: flow.planError !== "" || flow.planning
                 color: flow.planning ? flow.soft : flow.danger
-                text: flow.planning ? flow.T("Checking…") : flow.planError
+                text: flow.planning ? flow.tx("Checking…") : flow.planError
             }
         }
 
@@ -1203,10 +1203,10 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 13; color: flow.soft
-                text: !flow.netStatus ? flow.T("Checking the network…")
-                    : flow.netStatus.connectivity === "full" ? flow.T("Connected to the internet")
-                    : flow.netStatus.ethernet_connected ? flow.T("Ethernet connected")
-                    : flow.kind === "oem" ? flow.T("Not connected. You can connect later.") : flow.T("Not connected. You can install without internet.")
+                text: !flow.netStatus ? flow.tx("Checking the network…")
+                    : flow.netStatus.connectivity === "full" ? flow.tx("Connected to the internet")
+                    : flow.netStatus.ethernet_connected ? flow.tx("Ethernet connected")
+                    : flow.kind === "oem" ? flow.tx("Not connected. You can connect later.") : flow.tx("Not connected. You can install without internet.")
             }
             Text { id: wifiHead; anchors.top: netInfo.bottom; anchors.topMargin: 12; anchors.left: parent.left; anchors.leftMargin: 4
                    text: "Wi-Fi"; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
@@ -1222,7 +1222,7 @@ Item {
                 delegate: PickRow {
                     icon: modelData.security === "" ? "wifi" : "lock"
                     title: modelData.ssid
-                    subtitle: modelData.security === "" ? flow.T("open") : modelData.signal + "%"
+                    subtitle: modelData.security === "" ? flow.tx("open") : modelData.signal + "%"
                     sel: flow.wifiSsid === modelData.ssid
                     onClicked: flow.wifiSsid = modelData.ssid
                 }
@@ -1233,7 +1233,7 @@ Item {
                 anchors.top: wifiHead.bottom; anchors.topMargin: 14
                 width: parent.width / 2 - 24
                 font.pixelSize: 13; color: flow.soft
-                text: flow.T("No Wi-Fi networks found.")
+                text: flow.tx("No Wi-Fi networks found.")
             }
             Column {
                 id: wifiForm
@@ -1241,11 +1241,11 @@ Item {
                 anchors.left: parent.left
                 width: parent.width / 2 - 12
                 spacing: 6
-                Field { width: parent.width; icon: "lock"; placeholderText: flow.T("Wi-Fi password"); echoMode: TextInput.Password; text: flow.wifiPsk; onTextChanged: flow.wifiPsk = text; visible: flow.wifiSsid !== "" }
+                Field { width: parent.width; icon: "lock"; placeholderText: flow.tx("Wi-Fi password"); echoMode: TextInput.Password; text: flow.wifiPsk; onTextChanged: flow.wifiPsk = text; visible: flow.wifiSsid !== "" }
                 Row {
                     spacing: 8
-                    Chip { icon: "wifi"; label: flow.wifiBusy ? flow.T("Connecting…") : flow.T("Connect"); visible: flow.wifiSsid !== ""; dim: flow.wifiBusy; onClicked: flow.connectWifi() }
-                    Chip { label: flow.T("Rescan"); icon: "refresh-cw"; onClicked: flow.refreshNet() }
+                    Chip { icon: "wifi"; label: flow.wifiBusy ? flow.tx("Connecting…") : flow.tx("Connect"); visible: flow.wifiSsid !== ""; dim: flow.wifiBusy; onClicked: flow.connectWifi() }
+                    Chip { label: flow.tx("Rescan"); icon: "refresh-cw"; onClicked: flow.refreshNet() }
                 }
                 Body { width: parent.width; visible: flow.wifiError !== ""; text: flow.wifiError; color: flow.danger; font.pixelSize: 12 }
             }
@@ -1255,11 +1255,11 @@ Item {
                 anchors.top: wifiHead.top
                 width: parent.width / 2 - 16
                 spacing: 8
-                Text { text: flow.T("Installation"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
-                CheckRow { width: parent.width; label: flow.T("Offline installation: use only what is on this medium"); checked: flow.offline; onToggled: flow.offline = value }
-                CheckRow { width: parent.width; label: flow.T("Keep my Wi-Fi/Ethernet settings on the new system"); checked: flow.persistNet; onToggled: flow.persistNet = value }
+                Text { text: flow.tx("Installation"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
+                CheckRow { width: parent.width; label: flow.tx("Offline installation: use only what is on this medium"); checked: flow.offline; onToggled: flow.offline = value }
+                CheckRow { width: parent.width; label: flow.tx("Keep my Wi-Fi/Ethernet settings on the new system"); checked: flow.persistNet; onToggled: flow.persistNet = value }
                 Body { width: parent.width; font.pixelSize: 12; color: flow.soft
-                       text: flow.T("The system itself is always installed from this medium, no internet needed. Internet is only used for extra packages.") }
+                       text: flow.tx("The system itself is always installed from this medium, no internet needed. Internet is only used for extra packages.") }
             }
         }
 
@@ -1277,7 +1277,7 @@ Item {
                     id: swCol
                     width: swFlick.width - 12
                     spacing: 6
-                    Text { text: flow.T("Extra software"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
+                    Text { text: flow.tx("Extra software"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
                     Repeater {
                         model: flow.probe ? flow.probe.package_groups : []
                         CheckRow {
@@ -1287,15 +1287,15 @@ Item {
                             onToggled: flow.toggleGroup(modelData.id)
                         }
                     }
-                    Field { width: Math.min(swCol.width, 520); icon: "package"; placeholderText: flow.T("Other packages, separated by spaces"); text: flow.extraPkgs; onTextChanged: flow.extraPkgs = text }
-                    Text { topPadding: 8; text: flow.T("Advanced"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
-                    CheckRow { width: swCol.width; label: flow.T("Install CPU microcode updates"); checked: flow.advMicrocode; onToggled: flow.advMicrocode = value }
-                    CheckRow { width: swCol.width; label: flow.T("Enable the SSH server"); checked: flow.advSsh; onToggled: flow.advSsh = value }
-                    CheckRow { width: swCol.width; label: flow.T("Enable the firewall"); checked: flow.advFirewall; onToggled: flow.advFirewall = value }
+                    Field { width: Math.min(swCol.width, 520); icon: "package"; placeholderText: flow.tx("Other packages, separated by spaces"); text: flow.extraPkgs; onTextChanged: flow.extraPkgs = text }
+                    Text { topPadding: 8; text: flow.tx("Advanced"); font.family: "Inter"; font.pixelSize: 11; font.weight: Font.SemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 1.2; color: flow.soft }
+                    CheckRow { width: swCol.width; label: flow.tx("Install CPU microcode updates"); checked: flow.advMicrocode; onToggled: flow.advMicrocode = value }
+                    CheckRow { width: swCol.width; label: flow.tx("Enable the SSH server"); checked: flow.advSsh; onToggled: flow.advSsh = value }
+                    CheckRow { width: swCol.width; label: flow.tx("Enable the firewall"); checked: flow.advFirewall; onToggled: flow.advFirewall = value }
                     Row {
                         spacing: 8
-                        Field { width: 320; icon: "terminal"; placeholderText: flow.T("Extra kernel parameters"); text: flow.kernelParams; onTextChanged: flow.kernelParams = text }
-                        Field { width: 150; icon: "clock"; placeholderText: flow.T("Boot menu seconds"); text: flow.grubTimeout; inputMethodHints: Qt.ImhDigitsOnly; onTextChanged: flow.grubTimeout = text.replace(/[^0-9]/g, "") }
+                        Field { width: 320; icon: "terminal"; placeholderText: flow.tx("Extra kernel parameters"); text: flow.kernelParams; onTextChanged: flow.kernelParams = text }
+                        Field { width: 150; icon: "clock"; placeholderText: flow.tx("Boot menu seconds"); text: flow.grubTimeout; inputMethodHints: Qt.ImhDigitsOnly; onTextChanged: flow.grubTimeout = text.replace(/[^0-9]/g, "") }
                     }
                 }
             }
@@ -1341,7 +1341,7 @@ Item {
                 id: kbTest
                 anchors.bottom: parent.bottom
                 width: parent.width
-                icon: "keyboard"; placeholderText: flow.T("Type here to test your keyboard")
+                icon: "keyboard"; placeholderText: flow.tx("Type here to test your keyboard")
             }
         }
 
@@ -1352,7 +1352,7 @@ Item {
                 id: tzSearch
                 anchors.top: parent.top
                 width: parent.width
-                icon: "globe"; placeholderText: flow.T("Search, for example Europe or Algiers")
+                icon: "globe"; placeholderText: flow.tx("Search, for example Europe or Algiers")
                 onTextChanged: flow.filterTz(text)
             }
             ListView {
@@ -1378,7 +1378,7 @@ Item {
                 id: crSearch
                 anchors.top: parent.top
                 width: parent.width
-                icon: "globe"; placeholderText: flow.T("Search countries and regions")
+                icon: "globe"; placeholderText: flow.tx("Search countries and regions")
                 onTextChanged: flow.filterCountries(text)
             }
             ListView {
@@ -1412,7 +1412,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 13; color: flow.soft
-                text: flow.T("Choose the size of text and icons. You can change it later in Settings.")
+                text: flow.tx("Choose the size of text and icons. You can change it later in Settings.")
             }
             Row {
                 anchors.centerIn: parent
@@ -1424,7 +1424,7 @@ Item {
                     OptionCard {
                         width: Math.min(200, (flow.width - 48 - 40) / 3); height: 190
                         icon: "type"; iconSize: modelData.isz
-                        title: flow.T(modelData.label); titleSize: modelData.tsz
+                        title: flow.tx(modelData.label); titleSize: modelData.tsz
                         sel: flow.scalePreset === modelData.id
                         onClicked: flow.setScale(modelData.id)
                     }
@@ -1441,16 +1441,16 @@ Item {
                 OptionCard {
                     width: Math.min(300, (flow.width - 48 - 20) / 2); height: 190
                     icon: "smartphone"
-                    title: flow.T("Set up using another device")
-                    desc: flow.T("Bring an Android, iOS or VamoraOS device nearby to transfer your settings.")
+                    title: flow.tx("Set up using another device")
+                    desc: flow.tx("Bring an Android, iOS or VamoraOS device nearby to transfer your settings.")
                     sel: false
                     onClicked: flow.quickNote = true
                 }
                 OptionCard {
                     width: Math.min(300, (flow.width - 48 - 20) / 2); height: 190
                     icon: "user"
-                    title: flow.T("Set up without another device")
-                    desc: flow.T("Configure this device manually.")
+                    title: flow.tx("Set up without another device")
+                    desc: flow.tx("Configure this device manually.")
                     sel: true
                     onClicked: flow.quickNote = false
                 }
@@ -1459,7 +1459,7 @@ Item {
                 anchors.bottom: parent.bottom; anchors.bottomMargin: 8
                 width: parent.width; horizontalAlignment: Text.AlignHCenter
                 visible: flow.quickNote; font.pixelSize: 13; color: flow.soft
-                text: flow.T("Not available yet.")
+                text: flow.tx("Not available yet.")
             }
         }
 
@@ -1471,19 +1471,19 @@ Item {
                 spacing: 16
                 OptionCard {
                     width: Math.min(220, (flow.width - 48 - 32) / 3); height: 190
-                    icon: "signal"; title: flow.T("Activate your SIM")
+                    icon: "signal"; title: flow.tx("Activate your SIM")
                     sel: flow.cellChoice === "sim"
                     onClicked: { flow.cellChoice = "sim"; flow.cellNote = true }
                 }
                 OptionCard {
                     width: Math.min(220, (flow.width - 48 - 32) / 3); height: 190
-                    icon: "smartphone"; title: flow.T("Set up an eSIM"); desc: flow.T("Transfer or download an eSIM.")
+                    icon: "smartphone"; title: flow.tx("Set up an eSIM"); desc: flow.tx("Transfer or download an eSIM.")
                     sel: flow.cellChoice === "esim"
                     onClicked: { flow.cellChoice = "esim"; flow.cellNote = true }
                 }
                 OptionCard {
                     width: Math.min(220, (flow.width - 48 - 32) / 3); height: 190
-                    icon: "wifi"; title: flow.T("Skip for now"); desc: flow.T("Use Wi-Fi only")
+                    icon: "wifi"; title: flow.tx("Skip for now"); desc: flow.tx("Use Wi-Fi only")
                     sel: flow.cellChoice === "skip"
                     onClicked: { flow.cellChoice = "skip"; flow.cellNote = false }
                 }
@@ -1492,7 +1492,7 @@ Item {
                 anchors.bottom: parent.bottom; anchors.bottomMargin: 8
                 width: parent.width; horizontalAlignment: Text.AlignHCenter
                 visible: flow.cellNote; font.pixelSize: 13; color: flow.soft
-                text: flow.T("Not available yet.")
+                text: flow.tx("Not available yet.")
             }
         }
 
@@ -1506,7 +1506,7 @@ Item {
                 Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "shield-check"; size: 40; color: flow.ink }
                 Body {
                     width: parent.width; horizontalAlignment: Text.AlignHCenter
-                    text: flow.T("Your name, password and settings stay on this device. Setup does not create an online account. You can review privacy options later in Settings.")
+                    text: flow.tx("Your name, password and settings stay on this device. Setup does not create an online account. You can review privacy options later in Settings.")
                 }
             }
         }
@@ -1521,12 +1521,12 @@ Item {
                 Icon { anchors.horizontalCenter: parent.horizontalCenter; name: flow.bioKind === "fingerprint" ? "fingerprint" : "scan-face"; size: 40; color: flow.ink }
                 CheckRow {
                     width: parent.width
-                    label: flow.bioKind === "fingerprint" ? flow.T("Use fingerprint unlock") : flow.T("Use face unlock")
+                    label: flow.bioKind === "fingerprint" ? flow.tx("Use fingerprint unlock") : flow.tx("Use face unlock")
                     checked: flow.bioOptIn; onToggled: flow.bioOptIn = value
                 }
                 Body {
                     width: parent.width; font.pixelSize: 13; color: flow.soft
-                    text: flow.bioKind === "fingerprint" ? flow.T("Add your fingerprint later in Settings.") : flow.T("Look at the camera when setup finishes. It takes a few seconds.")
+                    text: flow.bioKind === "fingerprint" ? flow.tx("Add your fingerprint later in Settings.") : flow.tx("Look at the camera when setup finishes. It takes a few seconds.")
                 }
             }
         }
@@ -1539,7 +1539,7 @@ Item {
                 width: Math.min(parent.width, 460)
                 spacing: 16
                 Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "refresh-cw"; size: 40; color: flow.ink }
-                CheckRow { width: parent.width; label: flow.T("Install OS updates automatically overnight"); checked: flow.autoUpdates; onToggled: flow.autoUpdates = value }
+                CheckRow { width: parent.width; label: flow.tx("Install OS updates automatically overnight"); checked: flow.autoUpdates; onToggled: flow.autoUpdates = value }
             }
         }
 
@@ -1551,9 +1551,9 @@ Item {
                 width: Math.min(parent.width, 460)
                 spacing: 12
                 Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "sparkles"; size: 40; color: flow.ink }
-                CheckRow { width: parent.width; label: flow.T("Enable Vano"); checked: flow.vanoOn; onToggled: flow.vanoOn = value }
-                CheckRow { width: parent.width; label: flow.T("Enable the VamoraAI key (Copilot key)"); checked: flow.aiKeyOn; onToggled: flow.aiKeyOn = value }
-                Body { width: parent.width; font.pixelSize: 13; color: flow.soft; text: flow.T("Your assistant. You can turn it off any time in Settings.") }
+                CheckRow { width: parent.width; label: flow.tx("Enable Vano"); checked: flow.vanoOn; onToggled: flow.vanoOn = value }
+                CheckRow { width: parent.width; label: flow.tx("Enable the VamoraAI key (Copilot key)"); checked: flow.aiKeyOn; onToggled: flow.aiKeyOn = value }
+                Body { width: parent.width; font.pixelSize: 13; color: flow.soft; text: flow.tx("Your assistant. You can turn it off any time in Settings.") }
             }
         }
 
@@ -1565,13 +1565,13 @@ Item {
                 spacing: 20
                 OptionCard {
                     width: Math.min(300, (flow.width - 48 - 20) / 2); height: 190
-                    icon: "hourglass"; title: flow.T("Set up Screen Time now"); desc: flow.T("Choose downtime and app limits in Settings.")
+                    icon: "hourglass"; title: flow.tx("Set up Screen Time now"); desc: flow.tx("Choose downtime and app limits in Settings.")
                     sel: flow.screenTimeOn
                     onClicked: flow.screenTimeOn = true
                 }
                 OptionCard {
                     width: Math.min(300, (flow.width - 48 - 20) / 2); height: 190
-                    icon: "clock"; title: flow.T("Set up later in Settings")
+                    icon: "clock"; title: flow.tx("Set up later in Settings")
                     sel: !flow.screenTimeOn
                     onClicked: flow.screenTimeOn = false
                 }
@@ -1586,13 +1586,13 @@ Item {
                 spacing: 20
                 OptionCard {
                     width: Math.min(260, (flow.width - 48 - 20) / 2); height: 170
-                    icon: "sun"; iconSize: 36; title: flow.T("Light")
+                    icon: "sun"; iconSize: 36; title: flow.tx("Light")
                     sel: flow.themeChoice === "light"
                     onClicked: flow.setTheme("light")
                 }
                 OptionCard {
                     width: Math.min(260, (flow.width - 48 - 20) / 2); height: 170
-                    icon: "moon"; iconSize: 36; title: flow.T("Dark")
+                    icon: "moon"; iconSize: 36; title: flow.tx("Dark")
                     sel: flow.themeChoice === "dark"
                     onClicked: flow.setTheme("dark")
                 }
@@ -1608,20 +1608,20 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 8
                 Field {
-                    width: parent.width; icon: "user"; placeholderText: flow.T("Full name"); text: flow.fullName
+                    width: parent.width; icon: "user"; placeholderText: flow.tx("Full name"); text: flow.fullName
                     onTextEdited: {
                         flow.fullName = text
                         if (!flow.userEdited) flow.username = text.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[0-9-]+/, "").substring(0, 32)
                     }
                 }
                 Field {
-                    width: parent.width; icon: "user"; placeholderText: flow.T("Username"); text: flow.username
+                    width: parent.width; icon: "user"; placeholderText: flow.tx("Username"); text: flow.username
                     onTextEdited: { flow.userEdited = true; flow.username = text }
                 }
-                Field { width: parent.width; icon: "lock"; placeholderText: flow.T("Password"); echoMode: TextInput.Password; onTextChanged: flow.password = text }
-                Field { width: parent.width; icon: "lock"; placeholderText: flow.T("Repeat password"); echoMode: TextInput.Password; onTextChanged: flow.password2 = text }
-                Field { width: parent.width; icon: "laptop"; placeholderText: flow.T("Computer name"); text: flow.hostname; onTextChanged: flow.hostname = text }
-                CheckRow { width: parent.width; label: flow.T("Log in automatically"); checked: flow.autologin; onToggled: flow.autologin = value }
+                Field { width: parent.width; icon: "lock"; placeholderText: flow.tx("Password"); echoMode: TextInput.Password; onTextChanged: flow.password = text }
+                Field { width: parent.width; icon: "lock"; placeholderText: flow.tx("Repeat password"); echoMode: TextInput.Password; onTextChanged: flow.password2 = text }
+                Field { width: parent.width; icon: "laptop"; placeholderText: flow.tx("Computer name"); text: flow.hostname; onTextChanged: flow.hostname = text }
+                CheckRow { width: parent.width; label: flow.tx("Log in automatically"); checked: flow.autologin; onToggled: flow.autologin = value }
                 Body { width: parent.width; visible: flow.accountError !== ""; text: flow.accountError; color: flow.danger; font.pixelSize: 13 }
             }
         }
@@ -1637,8 +1637,8 @@ Item {
                 Body { width: parent.width; text: flow.planResult ? flow.planResult.plan.summary.join("\n") : "" }
                 Body {
                     width: parent.width; color: flow.soft; font.pixelSize: 13
-                    text: (flow.installType === "oem" ? flow.T("OEM installation: the account is created on first boot.") : (flow.F("User: {0}", flow.username) + "\n" + flow.F("Timezone: {0}", flow.timezone) + "\n" + flow.F("Keyboard: {0}", flow.kbLayout + (flow.kbVariant ? " (" + flow.kbVariant + ")" : ""))))
-                          + "\n" + flow.F("Language: {0}", flow.locale)
+                    text: (flow.installType === "oem" ? flow.tx("OEM installation: the account is created on first boot.") : (flow.fx("User: {0}", flow.username) + "\n" + flow.fx("Timezone: {0}", flow.timezone) + "\n" + flow.fx("Keyboard: {0}", flow.kbLayout + (flow.kbVariant ? " (" + flow.kbVariant + ")" : ""))))
+                          + "\n" + flow.fx("Language: {0}", flow.locale)
                 }
                 CheckRow {
                     width: parent.width
@@ -1653,7 +1653,7 @@ Item {
                     text: flow.planResult ? flow.planResult.warnings.join("\n") : ""
                 }
                 Body { width: parent.width; visible: flow.fwdBlocked && flow.planResult !== null && flow.planResult.erases_disk && !flow.eraseConfirmed
-                       text: flow.T("Tick the box, then press → to install."); color: flow.soft; font.pixelSize: 13 }
+                       text: flow.tx("Tick the box, then press → to install."); color: flow.soft; font.pixelSize: 13 }
             }
         }
 
@@ -1666,7 +1666,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 16; font.weight: Font.Medium
-                text: flow.installError !== "" ? flow.T("Something went wrong") : (flow.stepName !== "" ? flow.T(flow.stepName) : flow.T("Starting…"))
+                text: flow.installError !== "" ? flow.tx("Something went wrong") : (flow.stepName !== "" ? flow.tx(flow.stepName) : flow.tx("Starting…"))
                 color: flow.installError !== "" ? flow.danger : flow.accent
             }
             Rectangle {
@@ -1712,7 +1712,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 visible: flow.installError !== ""
-                text: flow.installError + (flow.failureHint !== "" ? "\n" + flow.failureHint : "") + "\n" + flow.T("Press ← to go back.")
+                text: flow.installError + (flow.failureHint !== "" ? "\n" + flow.failureHint : "") + "\n" + flow.tx("Press ← to go back.")
                 color: flow.danger; font.pixelSize: 12
             }
         }
@@ -1731,12 +1731,12 @@ Item {
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: flow.kind === "oem" ? flow.T("All set") : flow.T("Installation complete")
+                    text: flow.kind === "oem" ? flow.tx("All set") : flow.tx("Installation complete")
                     font.family: "Inter"; font.pixelSize: 34; font.weight: Font.Bold; color: flow.ink
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: flow.kind === "oem" ? flow.T("The computer is restarting…") : flow.T("The installed system was verified. Remove the installation medium, then press → to restart.")
+                    text: flow.kind === "oem" ? flow.tx("The computer is restarting…") : flow.tx("The installed system was verified. Remove the installation medium, then press → to restart.")
                     font.family: "Inter"; font.pixelSize: 16; color: flow.soft
                 }
                 Text {
@@ -1745,7 +1745,7 @@ Item {
                     width: Math.min(flow.width - 120, 640)
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
-                    text: flow.T("Notes:") + "\n" + flow.warnings.join("\n")
+                    text: flow.tx("Notes:") + "\n" + flow.warnings.join("\n")
                     font.family: "Inter"; font.pixelSize: 12; color: flow.soft
                 }
             }
@@ -2346,26 +2346,26 @@ Item {
     Heading {
         id: headText
         text: ({
-            "type": flow.T("How do you want to set up?"),
-            "network": flow.T("Network"),
-            "software": flow.T("Software"),
-            "disk": flow.T("Where to install"),
-            "options": flow.method === "erase" ? flow.T("Erase disk") : (flow.method === "alongside" ? flow.T("Install alongside") : flow.T("Manual partitioning")),
-            "keyboard": flow.T("Keyboard layout"),
-            "timezone": flow.T("Timezone"),
-            "account": flow.kind === "oem" ? flow.T("Create your account") : flow.T("Your account"),
-            "summary": flow.T("Ready to install"),
-            "progress": flow.T("Installing"),
-            "region": flow.T("Country or region"),
-            "appearance": flow.T("Appearance"),
-            "quickstart": flow.T("Quick start"),
-            "cellular": flow.T("Cellular"),
-            "privacy": flow.T("Data & privacy"),
-            "biometrics": flow.T("Sign-in"),
-            "updates": flow.T("Keep VamoraOS up to date"),
-            "ai": flow.T("Vano and VamoraAI"),
-            "screentime": flow.T("Screen Time"),
-            "theme": flow.T("Light or dark"),
+            "type": flow.tx("How do you want to set up?"),
+            "network": flow.tx("Network"),
+            "software": flow.tx("Software"),
+            "disk": flow.tx("Where to install"),
+            "options": flow.method === "erase" ? flow.tx("Erase disk") : (flow.method === "alongside" ? flow.tx("Install alongside") : flow.tx("Manual partitioning")),
+            "keyboard": flow.tx("Keyboard layout"),
+            "timezone": flow.tx("Timezone"),
+            "account": flow.kind === "oem" ? flow.tx("Create your account") : flow.tx("Your account"),
+            "summary": flow.tx("Ready to install"),
+            "progress": flow.tx("Installing"),
+            "region": flow.tx("Country or region"),
+            "appearance": flow.tx("Appearance"),
+            "quickstart": flow.tx("Quick start"),
+            "cellular": flow.tx("Cellular"),
+            "privacy": flow.tx("Data & privacy"),
+            "biometrics": flow.tx("Sign-in"),
+            "updates": flow.tx("Keep VamoraOS up to date"),
+            "ai": flow.tx("Vano and VamoraAI"),
+            "screentime": flow.tx("Screen Time"),
+            "theme": flow.tx("Light or dark"),
             "done": ""
         })[flow.pageId] || ""
     }
