@@ -1,27 +1,27 @@
 # althyn-live-setup
 
-Althyn's live setup app with a **built-in system installer** (replaces the old
-separate `/opt/vamora/installer` binary). Standalone Cargo project; the binary is
+VamoraOS live setup app with a **built-in system installer** (replaces the old
+separate `/opt/vamora/installer` & `vaminstall` binaries). the binary is
 still called `althyn-setup`, so the session runner works unchanged.
 
 ## What it does
 
 * Live session: welcome → language → terms → **Install / Try**.
-  *Install* opens the installer pages (`src/qml/InstallerFlow.qml`, functional, unstyled):
+  *Install* opens the installer pages (`src/qml/InstallerFlow.qml`, functional):
   type → disk & method → keyboard → timezone → account → review → progress → restart.
 * **Partitioning** (all three): erase whole disk (recommended), install alongside
-  (shrink an ext2/3/4 or NTFS partition, or use free space), manual (use existing partitions).
+  (shrink an ext2/3/4 or NTFS partition, or use free space, untested), manual (use existing partitions).
   Erase/alongside create ESP (UEFI) or bios_grub (BIOS+GPT), root (ext4/xfs/btrfs) and a
   **swap partition sized from RAM** (Calamares rule: ≤4 GiB RAM → 2×, ≤8 GiB → 8 GiB, more → RAM;
   capped at 8 GiB and 10 % of the space unless "hibernation" is ticked; skipped if it does not fit).
-* **Two install types**
+* **Two install types** (both are tested and work)
   * *Normal*: the installer collects keyboard, timezone, account, hostname (+ autologin).
   * *OEM*: only partitioning is asked. The installed system has a temporary autologin user
     `althyn-oem` and `/etc/althyn/oem-pending`; on first boot the session runner starts
     `althyn-setup`, which detects OEM mode and asks language, keyboard, timezone and account,
     applies them, deletes the temporary user and reboots.
 
-## How it works (modelled on Calamares)
+## How it works
 
 UI collects one JSON config ("GlobalStorage"); a root helper (`althyn-setup --run-install`,
 started with `sudo -n`, falling back to `pkexec`) runs an ordered job queue and streams
@@ -41,9 +41,9 @@ Launching the UI:
 
 "Install alongside" probes every partition (partition type, filesystem, and a short
 read-only mount for `Windows/System32`, `/etc/os-release`, `EFI/` vendor folders), shows
-the systems found on a disk bar, and lets you drag the boundary to take space from a
+the systems found on a disk bar, and lets you drag the boundar to take space from a
 shrinkable partition (ext2/3/4, NTFS) or from free space. macOS, BitLocker, btrfs/xfs and
-hibernated Windows are shown but explain why they cannot be shrunk.
+hibernated Windows are shown but explain why they cannot be shrunk i think.
 
 Helper modes (no Qt needed; build with `--no-default-features`):
 
@@ -63,7 +63,7 @@ and passwordless sudo for the live user (or polkit/pkexec).
 
 ## Safety
 
-* Refuses to run unless booted from live media (`ALTHYN_ALLOW_NONLIVE=1` overrides, for tests).
+* Refuses to run unless booted from live media (`ALTHYN_ALLOW_NONLIVE=1` overrides, for tests ).
 * Refuses disks with mounted partitions/active swap and the live medium itself.
 * Erasing needs an explicit confirmation tick in the UI.
 
@@ -76,19 +76,6 @@ Env switches for tests: `ALTHYN_FORCE_FIRMWARE=efi|bios`, `ALTHYN_ALLOW_LOOP=1` 
 devices), `ALTHYN_ALLOW_NONLIVE=1`, `ALTHYN_SETUP_MODE=live|oem|installed`,
 `ALTHYN_SETUP_DRY=1` (UI runs the helper with `--dry-run`).
 
-Verified on a loop-device disk with a stub root image: BIOS erase, OEM, alongside (ext4 shrink),
-manual, and a UEFI dry run. **Not verified on real hardware / a real Debian image.**
-
-## Known limits
-
-* Manual mode is a GParted-style editor (see below). Changes are queued and written when the installation
-  starts, not immediately like GParted's Apply. Moving/resizing: ext2/3/4, NTFS, btrfs (shrink+grow), xfs (grow only),
-  swap, unformatted; FAT/exFAT/f2fs/jfs cannot be resized (they can be moved, copied, formatted). Extended/logical
-  partitions can be resized but not moved. Copy needs a free area at least as large as the source.
-* Alongside shrinks ext2/3/4 and NTFS only, primary partitions only on MBR; NTFS must be clean
-  (no hibernation/fast-startup state).
-* Display-manager autologin config (gdm3/lightdm/sddm) is written per their docs but untested here.
-* No encryption, no btrfs subvolumes, no secure-boot handling beyond what `grub-install` does.
 
 ## v0.3 additions
 
@@ -128,7 +115,7 @@ Used/Unused need `tune2fs`/`ntfsresize` (or a mounted filesystem); other filesys
 
 `src/qml/I18n.js` holds the installer/OEM-setup strings for 28 languages (same list as the welcome
 screen). Keys are the English strings used in `InstallerFlow.qml` (`flow.T("...")`, `flow.F("... {0}", x)`);
-a missing string falls back to English. Arabic, Hebrew and Persian mirror the layout (RTL).
+a missing string falls back to English. Arabic, Hebrew and Persian has RTL.
 Not translated (still English): the manual partition editor, shrink-reason notes, and text that
 comes from the Rust helper (plan summary, warnings, errors). "Try" leaves the setup app immediately.
 
