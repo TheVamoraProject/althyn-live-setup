@@ -51,5 +51,14 @@
         <file>assets/fonts/inter/Inter-Medium.ttf</file>
         <file>assets/fonts/inter/Inter-SemiBold.ttf</file>
         <file>assets/fonts/inter/Inter-Bold.ttf</file>
+        <file>assets/icons/smartphone.svg</file>
+        <file>assets/icons/signal.svg</file>
+        <file>assets/icons/fingerprint.svg</file>
+        <file>assets/icons/sparkles.svg</file>
+        <file>assets/icons/sun.svg</file>
+        <file>assets/icons/moon.svg</file>
+        <file>assets/icons/hourglass.svg</file>
+        <file>assets/icons/type.svg</file>
+        <file>assets/icons/scan-face.svg</file>
     </qresource>
 </RCC>

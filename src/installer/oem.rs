@@ -12,11 +12,12 @@ use super::Res;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-const STEPS: [&str; 6] = [
+const STEPS: [&str; 7] = [
     "Setting language and timezone",
     "Setting keyboard layout",
     "Setting computer name",
     "Creating your account",
+    "Saving your preferences",
     "Finishing setup",
     "Restarting",
 ];
@@ -48,6 +49,8 @@ pub fn run_oem_finish(cfg: OemFinishConfig, dry_run: bool, em: Arc<Emitter>) -> 
         step(3, &em);
         create_user(&rn, &t, &cfg.user, &cfg.keyboard, true)?;
         step(4, &em);
+        apply_prefs(&rn, &t, &cfg)?;
+        step(5, &em);
         set_autologin(&rn, &t, if cfg.user.autologin { Some(cfg.user.username.as_str()) } else { None }, &cfg.session)?;
         if !dry_run {
             let _ = std::fs::remove_file("/etc/sudoers.d/90-althyn-oem");
@@ -56,7 +59,7 @@ pub fn run_oem_finish(cfg: OemFinishConfig, dry_run: bool, em: Arc<Emitter>) -> 
         } else {
             rn.log(format!("[dry-run] remove sudoers drop-in, {OEM_MARKER}"));
         }
-        step(5, &em);
+        step(6, &em);
         schedule_cleanup_and_reboot(&rn)
     })();
     match res {
@@ -70,6 +73,48 @@ pub fn run_oem_finish(cfg: OemFinishConfig, dry_run: bool, em: Arc<Emitter>) -> 
             Err(e)
         }
     }
+}
+
+/// Write the personalisation picked on the setup pages. Everything here is best-effort:
+/// a missing `vamorasys`, `howdy` or `unattended-upgrades` never fails the setup.
+fn apply_prefs(rn: &Runner, t: &Target, cfg: &OemFinishConfig) -> Res<()> {
+    let p = &cfg.prefs;
+    let user = cfg.user.username.as_str();
+
+    // Automatic overnight updates (apt's own timers pick the quiet hours).
+    let on = if p.auto_updates { "1" } else { "0" };
+    let apt = format!("APT::Periodic::Update-Package-Lists \"{on}\";\nAPT::Periodic::Unattended-Upgrade \"{on}\";\n");
+    if let Err(e) = t.write(rn, "/etc/apt/apt.conf.d/20auto-upgrades", &apt, 0o644) {
+        rn.log(format!("  (ignored) automatic updates: {e}"));
+    }
+
+    if t.has_program("vamorasys") {
+        let home = format!("HOME=/home/{user}");
+        let b = |v: bool| if v { "true" } else { "false" };
+        let bio = if p.biometrics.is_empty() { "none" } else { p.biometrics.as_str() };
+        let mut kv: Vec<(&str, String)> = vec![
+            ("display.scale", p.scale.clone()),
+            ("appearance.theme", p.theme.clone()),
+            ("updates.auto_install", b(p.auto_updates).into()),
+            ("ai.vano_enabled", b(p.vano).into()),
+            ("ai.key_enabled", b(p.ai_key).into()),
+            ("screentime.enabled", b(p.screen_time).into()),
+            ("security.biometrics", bio.into()),
+            ("privacy.notice_reviewed", b(p.privacy_reviewed).into()),
+        ];
+        if !cfg.country.is_empty() {
+            kv.push(("region.country", cfg.country.clone()));
+        }
+        for (k, v) in &kv {
+            t.exec_soft(rn, "runuser", &["-u", user, "--", "env", &home, "vamorasys", "settings", "set", k, v]);
+        }
+    }
+
+    // Face unlock: Howdy needs the new account to exist, so it is enrolled here.
+    if p.biometrics == "howdy" && t.has_program("howdy") {
+        let _ = t.exec_stdin(rn, "howdy", &["-U", user, "add"], "Face\n").map_err(|e| rn.log(format!("  (ignored) howdy: {e}")));
+    }
+    Ok(())
 }
 
 /// The temporary user cannot delete itself while its session runs: hand the

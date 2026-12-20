@@ -53,7 +53,12 @@ pub mod qobject {
         #[qinvokable] fn timezones_json(self: &WelcomeController) -> QString;
         #[qinvokable] fn keyboards_json(self: &WelcomeController) -> QString;
         #[qinvokable] fn oem_info_json(self: &WelcomeController) -> QString;
+        #[qinvokable] fn countries_json(self: &WelcomeController) -> QString;
+        #[qinvokable] fn device_info_json(self: &WelcomeController) -> QString;
+        /// `vamorasys settings set key value` as the current user (live preview of theme/scale).
+        #[qinvokable] fn set_setting(self: &WelcomeController, key: QString, value: QString) -> bool;
         #[qinvokable] fn reboot_system(self: Pin<&mut WelcomeController>);
+        #[qinvokable] fn shutdown_system(self: Pin<&mut WelcomeController>);
 
         #[qinvokable] fn battery_percent(self: &WelcomeController) -> i32;
         #[qinvokable] fn battery_charging(self: &WelcomeController) -> bool;
@@ -113,12 +118,28 @@ impl qobject::WelcomeController {
         QString::from(&crate::tasks::keyboards_json())
     }
 
+    pub fn countries_json(&self) -> QString {
+        QString::from(&crate::tasks::countries_json())
+    }
+
+    pub fn device_info_json(&self) -> QString {
+        QString::from(&crate::tasks::device_info_json())
+    }
+
+    pub fn set_setting(&self, key: QString, value: QString) -> bool {
+        crate::tasks::set_setting(&key.to_string(), &value.to_string())
+    }
+
     pub fn oem_info_json(&self) -> QString {
         QString::from(&crate::tasks::oem_info_json())
     }
 
     pub fn reboot_system(self: Pin<&mut Self>) {
         crate::tasks::reboot();
+    }
+
+    pub fn shutdown_system(self: Pin<&mut Self>) {
+        crate::tasks::shutdown();
     }
 
     pub fn system_locale(&self) -> QString {

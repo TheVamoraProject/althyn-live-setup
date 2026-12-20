@@ -123,3 +123,31 @@ Label / Size / Used / Unused / Flags), right-click menu, Resize/Move dialog with
 Logic: `src/qml/PartModel.js` (replays the operation list, validates, emits the `manual` config);
 `layout.rs` validates again and `jobs.rs` executes (shrink -> move -> grow -> create -> copy -> label/flags -> mkfs).
 Used/Unused need `tune2fs`/`ntfsresize` (or a mounted filesystem); other filesystems show a dash.
+
+## Translations
+
+`src/qml/I18n.js` holds the installer/OEM-setup strings for 28 languages (same list as the welcome
+screen). Keys are the English strings used in `InstallerFlow.qml` (`flow.T("...")`, `flow.F("... {0}", x)`);
+a missing string falls back to English. Arabic, Hebrew and Persian mirror the layout (RTL).
+Not translated (still English): the manual partition editor, shrink-reason notes, and text that
+comes from the Rust helper (plan summary, warnings, errors). "Try" leaves the setup app immediately.
+
+The installer pages (and the OEM first-boot setup) use almost the whole window instead of the small welcome card.
+After an OEM install made from the live session (seller, not end customer) the final page shows a small
+"Shut down instead" link under the restart button.
+
+## OEM first-boot flow
+
+After the hello and language pages: country/region, keyboard, timezone (only when the country has several),
+appearance (text and icon size, previews live through `display.scale`), quick start (phones/tablets, placeholder),
+Wi-Fi (skippable), cellular/eSIM (phones, placeholder), data and privacy, account, face/fingerprint unlock (only when
+Howdy + a camera or an fprintd reader exists), automatic overnight updates, Vano/VamoraAI, Screen Time, light or dark
+(previews live), then the finish step. Phone/tablet comes from `vamorasys device get form_factor`
+(`ALTHYN_FORM_FACTOR=phone` forces it for testing).
+
+The choices are written for the new user at the end with `vamorasys settings set`: `display.scale`, `appearance.theme`,
+`region.country`, `updates.auto_install`, `ai.vano_enabled`, `ai.key_enabled`, `screentime.enabled`,
+`security.biometrics`, `privacy.notice_reviewed`. **These keys need the patched VamoraSys** (`database.rs` gains
+the `region`, `updates`, `ai`, `screentime`, `security` and `privacy` tables); without it the writes are ignored.
+Automatic updates also write `/etc/apt/apt.conf.d/20auto-upgrades`. Howdy enrolment runs once at the end; fingerprints
+are added later in Settings.

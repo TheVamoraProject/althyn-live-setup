@@ -184,3 +184,89 @@ pub fn oem_info_json() -> String {
 pub fn reboot() {
     let _ = Command::new("systemctl").arg("reboot").status().or_else(|_| Command::new("reboot").status());
 }
+
+pub fn shutdown() {
+    let _ = Command::new("systemctl").arg("poweroff").status().or_else(|_| Command::new("poweroff").status());
+}
+
+/// Countries from tzdata: [{"cc":"DZ","name":"Algeria","zones":["Africa/Algiers"]}], sorted by name.
+pub fn countries_json() -> String {
+    let names = std::fs::read_to_string("/usr/share/zoneinfo/iso3166.tab").unwrap_or_default();
+    let zones = std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").unwrap_or_default();
+    let mut by_cc: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for l in zones.lines().filter(|l| !l.starts_with('#')) {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() >= 3 {
+            by_cc.entry(f[0].to_string()).or_default().push(f[2].to_string());
+        }
+    }
+    let mut out: Vec<serde_json::Value> = names
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut it = l.split('\t');
+            let cc = it.next()?.trim();
+            let name = it.next()?.trim();
+            if cc.len() != 2 {
+                return None;
+            }
+            let z = by_cc.get(cc).cloned().unwrap_or_default();
+            Some(serde_json::json!({ "cc": cc, "name": name, "zones": z }))
+        })
+        .collect();
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    serde_json::to_string(&out).unwrap()
+}
+
+fn cmd_out(prog: &str, args: &[&str]) -> Option<String> {
+    let o = Command::new(prog).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    if o.status.success() { Some(String::from_utf8_lossy(&o.stdout).trim().to_string()) } else { None }
+}
+
+/// What kind of device this is, for the OEM pages that only make sense on phones/tablets:
+/// {"form_factor":"phone","mobile":true,"cellular":true,"biometrics":"howdy"|"fingerprint"|""}.
+/// `ALTHYN_FORM_FACTOR` overrides the VamoraSys answer (testing).
+pub fn device_info_json() -> String {
+    let ff = std::env::var("ALTHYN_FORM_FACTOR")
+        .ok()
+        .or_else(|| cmd_out("vamorasys", &["device", "get", "form_factor"]))
+        .unwrap_or_else(|| "desktop".into());
+    let phone = matches!(ff.as_str(), "phone" | "flip-phone" | "foldable-phone");
+    let mobile = phone || matches!(ff.as_str(), "tablet" | "foldable-tablet");
+    let bio = biometrics_kind();
+    serde_json::json!({ "form_factor": ff, "mobile": mobile, "cellular": phone, "biometrics": bio }).to_string()
+}
+
+fn have(prog: &str) -> bool {
+    ["/usr/bin", "/usr/sbin", "/bin", "/usr/local/bin"].iter().any(|d| std::path::Path::new(&format!("{d}/{prog}")).exists())
+}
+
+/// "howdy" when Howdy is installed and a camera exists, "fingerprint" when fprintd reports a reader, else "".
+fn biometrics_kind() -> &'static str {
+    if have("howdy") && std::path::Path::new("/dev/video0").exists() {
+        return "howdy";
+    }
+    if have("fprintd-enroll") {
+        let r = cmd_out(
+            "busctl",
+            &["--system", "call", "net.reactivated.Fprint", "/net/reactivated/Fprint/Manager", "net.reactivated.Fprint.Manager", "GetDevices"],
+        );
+        if let Some(r) = r {
+            if r.starts_with("ao ") && !r.starts_with("ao 0") {
+                return "fingerprint";
+            }
+        }
+    }
+    ""
+}
+
+/// `vamorasys settings set key value` for the current user (live previews: theme, scale).
+/// Keys and values are checked here so nothing odd reaches the command line.
+pub fn set_setting(key: &str, value: &str) -> bool {
+    let ok_key = !key.is_empty() && key.split('.').count() == 2 && key.bytes().all(|c| c.is_ascii_lowercase() || c == b'_' || c == b'.');
+    let ok_val = !value.is_empty() && value.len() <= 32 && value.bytes().all(|c| c.is_ascii_alphanumeric() || b"#._-".contains(&c));
+    if !(ok_key && ok_val) {
+        return false;
+    }
+    Command::new("vamorasys").args(["settings", "set", key, value]).stdin(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}

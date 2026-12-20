@@ -398,6 +398,55 @@ pub struct OemFinishConfig {
     pub hostname: String,
     #[serde(default = "default_session")]
     pub session: String,
+    /// ISO 3166-1 alpha-2 code chosen on the country/region page ("" = none).
+    #[serde(default)]
+    pub country: String,
+    #[serde(default)]
+    pub prefs: OemPrefs,
+}
+
+/// Personalisation picked during the OEM first-boot setup; written to VamoraSys
+/// (as the new user) and a few system files when the setup finishes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct OemPrefs {
+    /// display.scale as text: "1.0" | "1.25" | "1.5" (any 0.75..=3).
+    #[serde(default = "default_scale")]
+    pub scale: String,
+    /// "light" | "dark"
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "yes")]
+    pub auto_updates: bool,
+    #[serde(default)]
+    pub vano: bool,
+    #[serde(default)]
+    pub ai_key: bool,
+    #[serde(default)]
+    pub screen_time: bool,
+    /// "" | "howdy" | "fingerprint": what the user opted into.
+    #[serde(default)]
+    pub biometrics: String,
+    #[serde(default)]
+    pub privacy_reviewed: bool,
+}
+
+fn default_scale() -> String { "1.0".into() }
+fn default_theme() -> String { "light".into() }
+fn yes() -> bool { true }
+
+impl Default for OemPrefs {
+    fn default() -> Self {
+        OemPrefs {
+            scale: default_scale(),
+            theme: default_theme(),
+            auto_updates: true,
+            vano: false,
+            ai_key: false,
+            screen_time: false,
+            biometrics: String::new(),
+            privacy_reviewed: false,
+        }
+    }
 }
 
 pub const RESERVED_USERNAMES: &[&str] = &[
@@ -543,6 +592,19 @@ impl OemFinishConfig {
         let mut errs = Vec::new();
         check_common(&self.locale, &self.timezone, &self.keyboard, &self.hostname, &mut errs);
         check_user(&self.user, &mut errs);
+        if !(self.country.is_empty() || (self.country.len() == 2 && self.country.bytes().all(|c| c.is_ascii_uppercase()))) {
+            errs.push(format!("invalid country code '{}'", self.country));
+        }
+        match self.prefs.scale.parse::<f64>() {
+            Ok(v) if (0.75..=3.0).contains(&v) => {}
+            _ => errs.push(format!("invalid display scale '{}'", self.prefs.scale)),
+        }
+        if !matches!(self.prefs.theme.as_str(), "light" | "dark") {
+            errs.push(format!("invalid theme '{}'", self.prefs.theme));
+        }
+        if !matches!(self.prefs.biometrics.as_str(), "" | "howdy" | "fingerprint") {
+            errs.push(format!("invalid biometrics '{}'", self.prefs.biometrics));
+        }
         if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 }
@@ -550,6 +612,24 @@ impl OemFinishConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oem_prefs_defaults_and_validation() {
+        let j = r#"{"locale":"fr_FR.UTF-8","timezone":"Africa/Algiers","user":{"username":"anis","password":"x"}}"#;
+        let c: OemFinishConfig = serde_json::from_str(j).unwrap();
+        assert_eq!(c.prefs, OemPrefs::default());
+        assert!(c.validate().is_ok());
+        let mut bad = c.clone();
+        bad.prefs.scale = "9".into();
+        bad.country = "dz".into();
+        bad.prefs.theme = "blue".into();
+        assert_eq!(bad.validate().unwrap_err().len(), 3);
+        let mut ok = c;
+        ok.country = "DZ".into();
+        ok.prefs.scale = "1.25".into();
+        ok.prefs.biometrics = "howdy".into();
+        assert!(ok.validate().is_ok());
+    }
 
     #[test]
     fn usernames() {

@@ -29,7 +29,7 @@ Window {
             var info = {}
             try { info = JSON.parse(controller.oem_info_json()) } catch (e) {}
             installFlow.oemSession = info.session || "session.vamora.althyn"
-            oemStartTimer.start()
+            // No auto-skip: the hello screen stays until the user presses ">".
         } else if (controller.has_flag("--install")) {
             // `althyn-setup --install`: skip the welcome pages, open the installer.
             directInstallTimer.start()
@@ -39,11 +39,6 @@ Window {
         id: directInstallTimer
         interval: 700; repeat: false
         onTriggered: { root.hasStarted = true; root.selectedChoice = "install"; root.currentPage = 6 }
-    }
-    Timer {
-        id: oemStartTimer
-        interval: 700; repeat: false
-        onTriggered: { root.hasStarted = true; root.currentPage = 1 }
     }
     property string bootMode: "live"
 
@@ -428,8 +423,15 @@ Window {
     // The card — clip: true rounds the blur + content together
     Rectangle {
         id: frostedCard
-        width:  Math.min(root.width  * 0.70, 810)
-        height: Math.min(root.height * 0.81, 550)
+        // The installer pages get (almost) the whole window, like the partition editor.
+        readonly property bool big: root.currentPage === 6
+        readonly property real bigMargin: 40
+        width:  big ? Math.max(Math.min(root.width * 0.70, 810), root.width - 2 * bigMargin)
+                    : Math.min(root.width * 0.70, 810)
+        height: big ? Math.max(Math.min(root.height * 0.81, 550), root.height - 2 * bigMargin)
+                    : Math.min(root.height * 0.81, 550)
+        Behavior on width  { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
+        Behavior on height { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
         anchors.centerIn: parent
         radius: 24
         clip: true
@@ -903,7 +905,8 @@ Window {
             }
         }
 
-        // ── PAGE 5 : All set (Try mode confirmed) ──────────────────────────
+        // ── PAGE 5 : All set — no longer reachable: "Try" now goes straight to the desktop.
+        //    Kept only so the page indices (6 = installer) stay stable. ───────────
         Item {
             id: allSetPage
             anchors.fill: parent
@@ -957,6 +960,7 @@ Window {
 
         // ── PAGE 6 : built-in installer / OEM setup ───────────────────────
         InstallerFlow {
+            onThemeChoiceChanged: root.refreshTheme()   // OEM light/dark page previews immediately
             id: installFlow
             anchors.fill: parent
             controller: controller
@@ -965,6 +969,25 @@ Window {
             dark: root.dark
             accentSys: root.accent
             onExitBack: root.currentPage = (root.bootMode === "oem") ? 1 : 3
+        }
+
+        // Seller finished an OEM install (not the end customer): offer shutdown instead of restart.
+        Text {
+            id: shutdownLink
+            visible: root.onInstallDone && installFlow.kind === "install" && installFlow.installType === "oem"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            text: installFlow.T("Shut down instead")
+            font.family: "Inter"; font.pixelSize: 12; font.underline: true
+            color: shutdownMouse.containsMouse ? root.ink : root.soft
+            MouseArea {
+                id: shutdownMouse
+                anchors.fill: parent; anchors.margins: -6
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: controller.shutdown_system()
+            }
         }
 
         // ── NAVIGATION PILL ────────────────────────────────────────────────
@@ -1079,7 +1102,8 @@ Window {
                                 if (root.selectedChoice === "install") {
                                     root.currentPage = 6
                                 } else if (root.selectedChoice === "try") {
-                                    root.currentPage = 5
+                                    // Try: leave the setup app, the session goes straight to the desktop
+                                    controller.finish_setup()
                                 }
                             } else if (root.currentPage < 3) {
                                 // Page 2 (Welcome/ToS) → page 3 (Install/Try chooser)
@@ -1366,7 +1390,7 @@ Window {
             if (root.selectedChoice === "install") {
                 root.currentPage = 6
             } else if (root.selectedChoice === "try") {
-                root.currentPage = 5
+                controller.finish_setup()
             }
         }
     }
