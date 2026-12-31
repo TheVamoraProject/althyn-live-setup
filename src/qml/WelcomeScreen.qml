@@ -434,21 +434,834 @@ Window {
         clip: true
         color: "transparent"
 
-        // Layer 2: frosted white overlay
+        // Layer 1: frosted white overlay
         Rectangle {
             anchors.fill: parent
             radius: frostedCard.radius
             color: root.glass
         }
 
-        // Layer 3: 1 px border (sits on top so radius matches)
+        // Layer 2: 1 px border (sits on top so radius matches)
         Rectangle {
             anchors.fill: parent
             color: "transparent"
             radius: frostedCard.radius
             border.color: root.hair
             border.width: 1
-        }    // PAGE TRANSITIONS  — slide + fade in/out on every page change
+        }
+
+        // ── PAGE 0 : Hello ─────────────────────────────────────────────────
+        Item {
+            id: helloPage
+            anchors.fill: parent
+            opacity: 1                          // managed by transition system
+            visible: opacity > 0
+            property real pageSlide: 0
+            transform: Translate { y: helloPage.pageSlide }
+
+            Column {
+                id: greetGroup
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -24
+                spacing: 10
+
+                Text {
+                    id: helloText
+                    // Intro: show only typed portion of the first greeting.
+                    // After intro: follow the cycling language index normally.
+                    text: root.introAnimDone
+                          ? root.greetings[root.langIndex].hello
+                          : root.greetings[0].hello.substring(0, root.helloCharCount)
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.105, 64)
+                    font.weight: Font.Bold
+                    color: root.ink
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                Text {
+                    id: readyText
+                    text: root.greetings[root.langIndex].ready
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.037, 22)
+                    font.weight: Font.Normal
+                    color: root.soft
+                    // Hidden until typewriter completes, then fades in once.
+                    // greetGroup's opacity handles the cycling animation after that.
+                    opacity: root.introAnimDone ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: 520; easing.type: Easing.OutQuad } }
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+            }
+        }
+
+        // ── PAGE 2 : Welcome / ToS ─────────────────────────────────────────
+        Item {
+            id: tosPage
+            anchors.fill: parent
+            opacity: 0                          // managed by transition system
+            visible: opacity > 0
+            property real pageSlide: 0
+            transform: Translate { y: tosPage.pageSlide }
+
+            Column {
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -24
+                spacing: 10
+
+                // Vamora logo
+                Image {
+                    id: vamoraLogo
+                    source: "assets/Vamora.svg"
+                    width: 88;  height: 88
+                    sourceSize: Qt.size(width, height)
+                    fillMode: Image.PreserveAspectFit
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                Text {
+                    text: "Vamora"
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.078, 48)
+                    font.weight: Font.Bold
+                    color: root.ink
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                Text {
+                    text: root.i18n.welcome
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.026, 16)
+                    font.weight: Font.Medium
+                    font.letterSpacing: 1.6
+                    color: root.ink
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                // ToS line with clickable link
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 0
+
+                    Text {
+                        text: root.i18n.tosPrefix
+                        font.family: "Inter"
+                        font.pixelSize: Math.min(frostedCard.width * 0.024, 14)
+                        color: root.soft
+                    }
+
+                    Text {
+                        text: root.i18n.tosLink
+                        font.family: "Inter"
+                        font.pixelSize: Math.min(frostedCard.width * 0.024, 14)
+                        color: root.ink
+                        font.underline: true
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            // No internet during setup — show the ToS in-app
+                            // instead of trying to open a browser.
+                            onClicked: root.currentPage = 4
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── PAGE 1 : Language Selection ────────────────────────────────────
+        Item {
+            id: langPage
+            anchors.fill: parent
+            opacity: 0
+            visible: opacity > 0
+            property real pageSlide: 0
+            transform: Translate { y: langPage.pageSlide }
+
+            // Header
+            Text {
+                id: langPageTitle
+                anchors.top: parent.top
+                anchors.topMargin: 26
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.i18n.langTitle
+                font.family: "Inter"
+                font.pixelSize: Math.min(frostedCard.width * 0.038, 24)
+                font.weight: Font.SemiBold
+                color: root.ink
+            }
+
+            // Scrollable list
+            ListView {
+                id: langList
+                anchors.top: langPageTitle.bottom
+                anchors.topMargin: 14
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 82
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                clip: true
+                model: root.languages
+                spacing: 3
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                delegate: Rectangle {
+                    id: langRow
+                    width: langList.width
+                    height: 46
+                    radius: height / 2
+                    readonly property bool sel: root.selectedLang === modelData.code
+                    color: sel ? root.pick : langRowHover.containsMouse ? root.hover : "transparent"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    HoverHandler { id: langRowHover }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.selectedLang = modelData.code
+                    }
+
+                    // Native name + English label
+                    Row {
+                        anchors.left: parent.left; anchors.leftMargin: 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 12
+
+                        Text {
+                            text: modelData.native
+                            font.family: "Inter"
+                            font.pixelSize: 15
+                            font.weight: langRow.sel ? Font.SemiBold : Font.Normal
+                            color: langRow.sel ? root.ink : root.ink
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: modelData.english
+                            font.family: "Inter"
+                            font.pixelSize: 13
+                            color: root.soft
+                            visible: modelData.english !== ""
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    // Check mark when selected
+                    Image {
+                        id: langCheckImg
+                        source: "assets/icons/check.svg"
+                        width: 16; height: 16
+                        sourceSize: Qt.size(width, height)
+                        anchors.right: parent.right; anchors.rightMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: false
+                    }
+                    ColorOverlay {
+                        source: langCheckImg
+                        anchors.fill: langCheckImg
+                        color: root.ink
+                        visible: langRow.sel
+                    }
+                }
+            }
+        }
+
+        // ── PAGE 4 : Terms of Service (full text, shown in-app) ────────────
+        Item {
+            id: tosDetailPage
+            anchors.fill: parent
+            opacity: 0                          // managed by transition system
+            visible: opacity > 0
+            property real pageSlide: 0
+            transform: Translate { y: tosDetailPage.pageSlide }
+
+            Text {
+                id: tosDetailTitle
+                anchors.top: parent.top
+                anchors.topMargin: 28
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.i18n.tosTitle
+                font.family: "Inter"
+                font.pixelSize: Math.min(frostedCard.width * 0.045, 24)
+                font.weight: Font.Bold
+                color: root.ink
+            }
+
+            Flickable {
+                id: tosFlick
+                anchors.top: tosDetailTitle.bottom
+                anchors.topMargin: 18
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 78
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 34
+                anchors.rightMargin: 34
+                contentHeight: tosBody.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+
+                Text {
+                    id: tosBody
+                    width: tosFlick.width
+                    wrapMode: Text.WordWrap
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.0215, 13)
+                    lineHeight: 1.4
+                    color: root.ink
+                    text:
+                        "This is placeholder Terms of Service text for VamoraOS. Replace it " +
+                        "with your real terms before shipping.\n\n" +
+                        "1. Acceptance of Terms\n" +
+                        "By setting up and using VamoraOS, you agree to be bound by these terms. " +
+                        "If you do not agree, please discontinue setup.\n\n" +
+                        "2. Use of the Software\n" +
+                        "VamoraOS is provided to help you manage your device. You agree to use it " +
+                        "only for lawful purposes and in accordance with any additional policies " +
+                        "provided with your device.\n\n" +
+                        "3. Data and Privacy\n" +
+                        "Details on what data VamoraOS collects, how it is stored, and how it is " +
+                        "used will be described here. Replace this section with your actual " +
+                        "privacy practices.\n\n" +
+                        "4. Updates\n" +
+                        "VamoraOS may receive updates that add, change, or remove functionality. " +
+                        "Continued use of the software after an update constitutes acceptance of " +
+                        "any revised terms.\n\n" +
+                        "5. Limitation of Liability\n" +
+                        "VamoraOS is provided \"as is\" without warranties of any kind, express or " +
+                        "implied, to the fullest extent permitted by law.\n\n" +
+                        "6. Contact\n" +
+                        "Questions about these terms can be directed to your device's support " +
+                        "channel."
+                }
+            }
+        }
+
+        // ── PAGE 3 : Install or Try ────────────────────────────────────────
+        Item {
+            id: chooserPage
+            anchors.fill: parent
+            opacity: 0
+            visible: opacity > 0
+            property real pageSlide: 0
+            transform: Translate { y: chooserPage.pageSlide }
+
+            Column {
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -16
+                spacing: 20
+
+                Text {
+                    text: root.i18n.chooser
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.050, 30)
+                    font.weight: Font.Bold
+                    color: root.ink
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 16
+
+                    // ── Install card ────────────────────────────────────────
+                    Rectangle {
+                        id: installCard
+                        readonly property bool selected: root.selectedChoice === "install"
+
+                        width:  Math.min(frostedCard.width * 0.34, 172)
+                        height: Math.min(frostedCard.height * 0.40, 158)
+                        radius: 24
+                        scale: selected ? 1.03 : 1.0
+                        color:  selected ? root.pick : installHover.containsMouse ? root.hover : root.tile
+                        border.color: selected ? root.accent : root.hair
+                        border.width: selected ? 2 : 1
+                        Behavior on scale        { NumberAnimation { duration: 220; easing.type: Easing.OutBack; easing.overshoot: 4 } }
+                        Behavior on color        { ColorAnimation { duration: 160 } }
+                        Behavior on border.color { ColorAnimation { duration: 160 } }
+                        Behavior on border.width { NumberAnimation { duration: 160 } }
+
+                        HoverHandler { id: installHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            // Tapping only selects the card — the forward
+                            // arrow on the nav pill is what commits to it.
+                            onClicked: root.selectedChoice = "install"
+                        }
+
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            Image {
+                                id: installIconSrc
+                                width: 32;  height: 32
+                                sourceSize: Qt.size(width, height)
+                                source: "assets/icons/download.svg"
+                                visible: false
+                            }
+                            ColorOverlay {
+                                width: installIconSrc.width;  height: installIconSrc.height
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                source: installIconSrc
+                                color: installCard.selected ? root.ink : root.ink
+                                Behavior on color { ColorAnimation { duration: 160 } }
+                            }
+                            Text {
+                                text: root.i18n.install
+                                font.family: "Inter"
+                                font.pixelSize: Math.min(frostedCard.width * 0.030, 17)
+                                font.weight: Font.SemiBold
+                                color: root.ink
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                            Text {
+                                text: root.osName
+                                font.family: "Inter"
+                                font.pixelSize: Math.min(frostedCard.width * 0.023, 13)
+                                color: root.soft
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                        }
+                    }
+
+                    // ── Try card ────────────────────────────────────────────
+                    Rectangle {
+                        id: tryCard
+                        readonly property bool selected: root.selectedChoice === "try"
+
+                        width:  Math.min(frostedCard.width * 0.34, 172)
+                        height: Math.min(frostedCard.height * 0.40, 158)
+                        radius: 24
+                        scale: selected ? 1.03 : 1.0
+                        color:  selected ? root.pick : tryHover.containsMouse ? root.hover : root.tile
+                        border.color: selected ? root.accent : root.hair
+                        border.width: selected ? 2 : 1
+                        Behavior on scale        { NumberAnimation { duration: 220; easing.type: Easing.OutBack; easing.overshoot: 4 } }
+                        Behavior on color        { ColorAnimation { duration: 160 } }
+                        Behavior on border.color { ColorAnimation { duration: 160 } }
+                        Behavior on border.width { NumberAnimation { duration: 160 } }
+
+                        HoverHandler { id: tryHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            // Tapping only selects the card — the forward
+                            // arrow on the nav pill is what commits to it.
+                            onClicked: root.selectedChoice = "try"
+                        }
+
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            Image {
+                                id: tryIconSrc
+                                width: 32;  height: 32
+                                sourceSize: Qt.size(width, height)
+                                source: "assets/icons/play.svg"
+                                visible: false
+                            }
+                            ColorOverlay {
+                                width: tryIconSrc.width;  height: tryIconSrc.height
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                source: tryIconSrc
+                                color: tryCard.selected ? root.ink : root.ink
+                                Behavior on color { ColorAnimation { duration: 160 } }
+                            }
+                            Text {
+                                text: root.i18n.tryBtn
+                                font.family: "Inter"
+                                font.pixelSize: Math.min(frostedCard.width * 0.030, 17)
+                                font.weight: Font.SemiBold
+                                color: root.ink
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                            Text {
+                                text: root.osName
+                                font.family: "Inter"
+                                font.pixelSize: Math.min(frostedCard.width * 0.023, 13)
+                                color: root.soft
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── PAGE 5 : All set — no longer reachable: "Try" now goes straight to the desktop.
+        //    Kept only so the page indices (6 = installer) stay stable. ───────────
+        Item {
+            id: allSetPage
+            anchors.fill: parent
+            opacity: 0
+            visible: opacity > 0
+            property real pageSlide: 0
+            transform: Translate { y: allSetPage.pageSlide }
+
+            Column {
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -28
+                spacing: 10
+
+                Image {
+                    id: checkIconSrc
+                    width: Math.min(frostedCard.width * 0.11, 60)
+                    height: width
+                    sourceSize: Qt.size(width, height)
+                    source: "assets/icons/check.svg"
+                    visible: false
+                }
+                ColorOverlay {
+                    width: checkIconSrc.width;  height: checkIconSrc.height
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    source: checkIconSrc
+                    color: root.ink
+                    scale: root.onAllSetPage ? 1.0 : 0.4
+                    transformOrigin: Item.Center
+                    Behavior on scale { NumberAnimation { duration: 420; easing.type: Easing.OutBack; easing.overshoot: 6 } }
+                }
+
+                Text {
+                    text: root.i18n.allSetTitle
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.075, 44)
+                    font.weight: Font.Bold
+                    color: root.ink
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+
+                Text {
+                    text: root.osName + " " + root.i18n.allSetSub
+                    font.family: "Inter"
+                    font.pixelSize: Math.min(frostedCard.width * 0.032, 19)
+                    font.weight: Font.Normal
+                    color: root.soft
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+            }
+        }
+
+        // ── PAGE 6 : built-in installer / OEM setup ───────────────────────
+        InstallerFlow {
+            onThemeChoiceChanged: root.refreshTheme()   // OEM light/dark page previews immediately
+            id: installFlow
+            anchors.fill: parent
+            controller: controller
+            locale: root.selectedLang !== "" ? root.selectedLang : "en_US.UTF-8"
+            kind: root.bootMode === "oem" ? "oem" : "install"
+            dark: root.dark
+            accentSys: root.accent
+            onExitBack: root.currentPage = (root.bootMode === "oem") ? 1 : 3
+        }
+
+        // Seller finished an OEM install (not the end customer): offer shutdown instead of restart.
+        Text {
+            id: shutdownLink
+            visible: root.onInstallDone && installFlow.kind === "install" && installFlow.installType === "oem"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            text: installFlow.tx("Shut down instead")
+            font.family: "Inter"; font.pixelSize: 12; font.underline: true
+            color: shutdownMouse.containsMouse ? root.ink : root.soft
+            MouseArea {
+                id: shutdownMouse
+                anchors.fill: parent; anchors.margins: -6
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: controller.shutdown_system()
+            }
+        }
+
+        // ── NAVIGATION PILL ────────────────────────────────────────────────
+        //
+        //  Page 0 (not started):  [  →  ]  blue pill, single right arrow
+        //  Page 1 (Welcome/ToS):  [  ←  →  ]  frosted, both arrows
+        //  Page 2 (Install/Try):  [  ←  →  ]  frosted, both arrows — → is
+        //                          grayed out/disabled until a card is picked
+        //  Page 3 (ToS text):     [  ←  ]  frosted, single back arrow
+        //  Page 4 (All set):      [  →  ]  blue pill again, single right arrow (exits)
+        //
+        Item {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 36
+            width:  navPill.width
+            height: navPill.height
+
+            Rectangle {
+                id: navPill
+                width: {
+                    if (!root.hasStarted)    return 125   // initial blue → pill
+                    if (root.pillSingleBack) return 125   // frosted ← only
+                    if (root.onAllSetPage || root.onInstallDone) return 125   // → only (exits)
+                    return 150                            // frosted ← | →
+                }
+                height: 50
+                radius: height / 2
+                // All-set page matches the very first pill's blue, not the
+                // frosted look used everywhere in between.
+                readonly property bool isBluePill: !root.hasStarted || root.onAllSetPage || root.onInstallDone
+                color:  isBluePill ? root.accent : root.glass
+                border.color: isBluePill ? "transparent" : root.hair
+                border.width: 1
+
+                Behavior on width {
+                    NumberAnimation { duration: 360; easing.type: Easing.OutCubic }
+                }
+                Behavior on color   { ColorAnimation { duration: 240 } }
+                Behavior on border.color { ColorAnimation { duration: 240 } }
+
+                // ── Back button (dual-arrow state: page 1 only) ─────────────
+                Item {
+                    id: backBtn
+                    visible: !root.pillSingleBack && !root.onAllSetPage && !root.onInstallDone
+                    width: 84;  height: parent.height
+                    anchors.left: parent.left
+                    opacity: root.hasStarted ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutQuad } }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: root.backEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        enabled: root.backEnabled
+                        onClicked: {
+                            if (root.onInstallPage) installFlow.back()
+                            else if (root.currentPage > 1) root.currentPage--
+                        }
+                    }
+
+                    Image {
+                        id: backArrow
+                        anchors.centerIn: parent
+                        width: 22;  height: 22
+                        sourceSize: Qt.size(width, height)
+                        source: "assets/icons/chevron-left.svg"
+                        visible: false
+                    }
+                    ColorOverlay {
+                        anchors.fill: backArrow
+                        source: backArrow
+                        color: root.ink
+                        opacity: root.backEnabled ? 1.0 : 0.35
+                        Behavior on opacity { NumberAnimation { duration: 160 } }
+                    }
+                }
+
+                // ── Forward button ──────────────────────────────────────────
+                Item {
+                    id: fwdBtn
+                    visible: !root.pillSingleBack
+                    // Takes full pill width on all-set page (no back button there)
+                    width: (root.hasStarted && !root.onAllSetPage && !root.onInstallDone) ? 84 : parent.width
+                    height: parent.height
+                    anchors.right: parent.right
+                    opacity: root.fwdEnabled ? 1.0 : 0.4
+                    Behavior on width   { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.fwdEnabled
+                        cursorShape: root.fwdEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: {
+                            if (!root.hasStarted) {
+                                // First press: morph pill, go to Language selection
+                                root.hasStarted  = true
+                                root.currentPage = 1
+                            } else if (root.onInstallDone) {
+                                if (installFlow.kind !== "oem") controller.reboot_system()
+                            } else if (root.onInstallPage) {
+                                installFlow.next()
+                            } else if (root.onAllSetPage) {
+                                // All-set page → exit to live session
+                                controller.finish_setup()
+                            } else if (root.onLangPage) {
+                                // Apply the chosen locale then advance to Welcome/ToS
+                                controller.apply_locale(root.selectedLang)
+                                root.currentPage = (root.bootMode === "oem") ? 6 : 2
+                            } else if (root.onChooserPage) {
+                                // Commit whichever card was picked
+                                if (root.selectedChoice === "install") {
+                                    root.currentPage = 6
+                                } else if (root.selectedChoice === "try") {
+                                    // Try: leave the setup app, the session goes straight to the desktop
+                                    controller.finish_setup()
+                                }
+                            } else if (root.currentPage < 3) {
+                                // Page 2 (Welcome/ToS) → page 3 (Install/Try chooser)
+                                root.currentPage++
+                            }
+                        }
+                    }
+
+                    Image {
+                        anchors.centerIn: parent
+                        width: 22;  height: 22
+                        sourceSize: Qt.size(width, height)
+                        source: "assets/icons/chevron-right.svg"
+                        // Tint: white on blue pill, black on frosted pill
+                        // Qt SVG colorization via ColorOverlay
+                    }
+
+                    ColorOverlay {
+                        anchors.fill: fwdArrow
+                        source: fwdArrow
+                        color: navPill.isBluePill ? root.accentInk : root.ink
+                        Behavior on color { ColorAnimation { duration: 240 } }
+                    }
+
+                    Image {
+                        id: fwdArrow
+                        anchors.centerIn: parent
+                        width: 22;  height: 22
+                        sourceSize: Qt.size(width, height)
+                        source: "assets/icons/chevron-right.svg"
+                        visible: false   // rendered only by the ColorOverlay above
+                    }
+                }
+
+                // ── Back-only button (ToS detail page 3) ────────────────────
+                Item {
+                    id: backOnlyBtn
+                    visible: root.pillSingleBack
+                    anchors.fill: parent
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.currentPage = 1
+                    }
+
+                    Image {
+                        id: backOnlyArrow
+                        anchors.centerIn: parent
+                        width: 22;  height: 22
+                        sourceSize: Qt.size(width, height)
+                        source: "assets/icons/chevron-left.svg"
+                        visible: false
+                    }
+                    ColorOverlay {
+                        anchors.fill: backOnlyArrow
+                        source: backOnlyArrow
+                        color: root.ink
+                    }
+                }
+            }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // TOP BAR  ——  VAMORAOS  (left)   battery (right)
+    // ══════════════════════════════════════════════════════════════════════
+
+    Item {
+        id: topBar
+        x: 0;  y: 14
+        width: parent.width;  height: 32
+
+        Text {
+            text: root.i18n.setup
+            anchors.left: parent.left;  anchors.leftMargin: 20
+            anchors.verticalCenter: parent.verticalCenter
+            font.family: "Inter"
+            font.pixelSize: 13
+            font.weight: Font.Bold
+            font.letterSpacing: 2.0
+            color: "#1a1a1a"
+        }
+
+        // Battery indicator — hidden entirely if no battery is detected
+        // (e.g. running on a desktop dev box with no /sys/class/power_supply
+        // BAT* entry).
+        Row {
+            anchors.right: parent.right;  anchors.rightMargin: 20
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+            visible: root.batteryPercent >= 0
+
+            // ── Battery icon: outline + proportional fill + charging bolt ──
+            Item {
+                id: batteryIcon
+                width: 22;  height: 13
+                anchors.verticalCenter: parent.verticalCenter
+
+                Image {
+                    id: batteryOutlineSrc
+                    anchors.fill: parent
+                    fillMode: Image.Stretch
+                    sourceSize: Qt.size(width, height)
+                    source: "assets/icons/battery.svg"
+                    visible: false
+                }
+                ColorOverlay {
+                    anchors.fill: batteryOutlineSrc
+                    source: batteryOutlineSrc
+                    color: "#1a1a1a"
+                }
+
+                // Charge-level fill, inset inside the battery body
+                Rectangle {
+                    anchors.left: parent.left;   anchors.leftMargin: 3
+                    anchors.top: parent.top;     anchors.topMargin: 3
+                    anchors.bottom: parent.bottom; anchors.bottomMargin: 3
+                    radius: 1
+                    color: "#1a1a1a"
+                    width: Math.max(0, (parent.width - 8) * (root.batteryPercent / 100))
+                    Behavior on width { NumberAnimation { duration: 300; easing.type: Easing.OutQuad } }
+                }
+            }
+
+            // Charging bolt — sits beside the icon rather than on top of it,
+            // so it stays visible black-on-light-background at any charge level.
+            Item {
+                width: 11;  height: 11
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.batteryCharging
+
+                Image {
+                    id: zapSrc
+                    anchors.fill: parent
+                    sourceSize: Qt.size(width, height)
+                    source: "assets/icons/zap.svg"
+                    visible: false
+                }
+                ColorOverlay {
+                    anchors.fill: zapSrc
+                    source: zapSrc
+                    color: "#1a1a1a"
+                }
+            }
+
+            Text {
+                text: root.batteryPercent + "%"
+                font.family: "Inter"
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                color: "#1a1a1a"
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+    }
+    } // end sceneRoot
+
+    // Mask used by sceneRoot's OpacityMask — invisible, just defines the shape
+    Rectangle {
+        id: cornerMask
+        anchors.fill: sceneRoot
+        radius: root.cornerRadius
+        visible: false
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // PAGE TRANSITIONS  — slide + fade in/out on every page change
     // ══════════════════════════════════════════════════════════════════════
 
     // Wait one event-loop tick after startup so the initial state doesn't
