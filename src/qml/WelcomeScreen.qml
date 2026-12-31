@@ -404,7 +404,7 @@ Window {
             source: "assets/backgrounds/lock-sky.jpg"
             fillMode: Image.PreserveAspectCrop
         }
-
+    }
 
     // ══════════════════════════════════════════════════════════════════════
     // FROSTED-GLASS CARD
@@ -1167,7 +1167,6 @@ Window {
             }
         }
     }
-    } // end bgScene
 
     // ══════════════════════════════════════════════════════════════════════
     // TOP BAR  ——  VAMORAOS  (left)   battery (right)

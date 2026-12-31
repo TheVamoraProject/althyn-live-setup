@@ -1,6 +1,7 @@
 //! UI-side background tasks: run the root helper (`althyn-setup --probe|--plan|
 //! --run-install|--oem-finish`) and let QML poll its JSON-line output.
 
+use althyn_live_setup::installer::config::{valid_xkb, xkb_layout_list};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -262,6 +263,21 @@ fn biometrics_kind() -> &'static str {
 
 /// `vamorasys settings set key value` for the current user (live previews: theme, scale).
 /// Keys and values are checked here so nothing odd reaches the command line.
+/// Switch the running setup session (live or OEM first boot) to this layout.
+/// Althyn (Wayland) follows VamoraSys; the X11 session needs setxkbmap.
+pub fn apply_keyboard(layout: &str, variant: &str) {
+    if !valid_xkb(layout) || !valid_xkb(variant) || layout.is_empty() {
+        return;
+    }
+    let layouts = xkb_layout_list(layout);
+    for (k, v) in [("keyboard.variant", variant), ("keyboard.layouts", layouts.as_str()), ("keyboard.layout", layout)] {
+        let _ = Command::new("vamorasys").args(["settings", "set", k, v]).stdin(Stdio::null()).status();
+    }
+    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s == "x11") {
+        let _ = Command::new("setxkbmap").args(["-layout", &layouts, "-variant", variant]).status();
+    }
+}
+
 pub fn set_setting(key: &str, value: &str) -> bool {
     let ok_key = !key.is_empty() && key.split('.').count() == 2 && key.bytes().all(|c| c.is_ascii_lowercase() || c == b'_' || c == b'.');
     let ok_val = !value.is_empty() && value.len() <= 32 && value.bytes().all(|c| c.is_ascii_alphanumeric() || b"#._-".contains(&c));

@@ -37,3 +37,6 @@ sudo
 # microcode (non-free-firmware is already in LB_ARCHIVE_AREAS)
 intel-microcode
 amd64-microcode
+
+# live keyboard switching in the X11 session
+x11-xkb-utils

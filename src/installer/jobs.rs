@@ -8,7 +8,7 @@
 //! take a [`Target`] so the OEM first-boot finish can reuse them on the
 //! running system (target "/").
 
-use super::config::{FsType, InstallConfig, InstallType, Keyboard, UserConfig};
+use super::config::{FsType, InstallConfig, InstallType, Keyboard, UserConfig, xkb_layout_list};
 use super::disks::{self, partition_path};
 use super::hardware;
 use super::network;
@@ -221,7 +221,25 @@ pub fn patch_grub_scripts(t: &Target, rn: &Runner) -> Res<()> {
 }
 
 pub fn apply_keyboard(rn: &Runner, t: &Target, kb: &Keyboard) -> Res<()> {
-    t.write(rn, "/etc/default/keyboard", &keyboard_file(kb), 0o644)
+    t.write(rn, "/etc/default/keyboard", &keyboard_file(kb), 0o644)?;
+    // VamoraSys is what Althyn reads. As root this writes the system default.
+    if t.has_program("vamorasys") {
+        for (k, v) in keyboard_settings(kb) {
+            t.exec_soft(rn, "env", &["HOME=/root", "vamorasys", "settings", "set", k, &v]);
+        }
+    }
+    Ok(())
+}
+
+/// Empty variant/options are written too: they must replace older values.
+fn keyboard_settings(kb: &Keyboard) -> [(&'static str, String); 5] {
+    [
+        ("keyboard.layout", kb.layout.clone()),
+        ("keyboard.layouts", xkb_layout_list(&kb.layout)),
+        ("keyboard.variant", kb.variant.clone()),
+        ("keyboard.options", kb.options.clone()),
+        ("keyboard.model", kb.model.clone()),
+    ]
 }
 
 pub fn apply_hostname(rn: &Runner, t: &Target, hostname: &str) -> Res<()> {
@@ -265,10 +283,10 @@ pub fn create_user(rn: &Runner, t: &Target, u: &UserConfig, kb: &Keyboard, with_
         t.exec(rn, "chown", &["-R", &owner, &top])?;
     }
     if t.has_program("vamorasys") {
-        for (k, v) in [("keyboard.layout", kb.layout.as_str()), ("keyboard.variant", kb.variant.as_str()), ("keyboard.model", kb.model.as_str())] {
-            if !v.is_empty() {
-                t.exec_soft(rn, "runuser", &["-u", &u.username, "--", "vamorasys", "settings", "set", k, v]);
-            }
+        // runuser keeps root's HOME, so set it or the user never gets the values.
+        let home = format!("HOME=/home/{}", u.username);
+        for (k, v) in keyboard_settings(kb) {
+            t.exec_soft(rn, "runuser", &["-u", &u.username, "--", "env", &home, "vamorasys", "settings", "set", k, &v]);
         }
     }
     Ok(())

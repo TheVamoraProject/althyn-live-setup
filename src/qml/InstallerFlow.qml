@@ -229,6 +229,12 @@ Item {
     function setScale(id) { scalePreset = id; controller.set_setting("display.scale", scaleValues[id]) }
     function setTheme(id) { controller.set_setting("appearance.theme", id); themeChoice = id }
 
+    // apply at once, so the test field and the password use the chosen layout
+    function setKeyboard(layout, variant) {
+        kbLayout = layout; kbVariant = variant
+        controller.apply_keyboard(layout, variant)
+    }
+
     function variantsFor(code) {
         for (var i = 0; i < keyboards.length; ++i)
             if (keyboards[i].code === code) return [{ code: "", name: flow.tx("Default") }].concat(keyboards[i].variants)
@@ -1316,7 +1322,7 @@ Item {
                 delegate: PickRow {
                     title: modelData.name
                     sel: flow.kbLayout === modelData.code
-                    onClicked: { flow.kbLayout = modelData.code; flow.kbVariant = "" }
+                    onClicked: flow.setKeyboard(modelData.code, "")
                 }
                 onVisibleChanged: if (visible) {
                     for (var i = 0; i < flow.keyboards.length; ++i)
@@ -1334,7 +1340,7 @@ Item {
                 delegate: PickRow {
                     title: modelData.name
                     sel: flow.kbVariant === modelData.code
-                    onClicked: flow.kbVariant = modelData.code
+                    onClicked: flow.setKeyboard(flow.kbLayout, modelData.code)
                 }
             }
             Field {

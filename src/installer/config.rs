@@ -500,6 +500,16 @@ pub fn valid_locale(l: &str) -> bool {
     ok_ll && ok_cc && ok_rest
 }
 
+/// `keyboard.layouts` for a chosen layout: non-Latin layouts keep `us` as the
+/// second one, so usernames and passwords can still be typed.
+pub fn xkb_layout_list(layout: &str) -> String {
+    const NON_LATIN: &[&str] = &[
+        "af", "am", "ara", "bd", "bg", "by", "ge", "gr", "il", "in", "iq", "ir", "kg", "kh", "kz", "la", "lk",
+        "ma", "mk", "mm", "mn", "np", "pk", "rs", "ru", "sy", "th", "ua",
+    ];
+    if NON_LATIN.contains(&layout) { format!("{layout},us") } else { layout.to_string() }
+}
+
 /// Safe XKB token (layout/variant/model/options): no quotes, spaces, shell chars.
 pub fn valid_xkb(t: &str) -> bool {
     t.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b',' | b':' | b'(' | b')' | b'+'))

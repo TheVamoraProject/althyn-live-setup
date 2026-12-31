@@ -55,6 +55,7 @@ pub mod qobject {
         #[qinvokable] fn oem_info_json(self: &WelcomeController) -> QString;
         #[qinvokable] fn countries_json(self: &WelcomeController) -> QString;
         #[qinvokable] fn device_info_json(self: &WelcomeController) -> QString;
+        #[qinvokable] fn apply_keyboard(self: &WelcomeController, layout: QString, variant: QString);
         /// `vamorasys settings set key value` as the current user (live preview of theme/scale).
         #[qinvokable] fn set_setting(self: &WelcomeController, key: QString, value: QString) -> bool;
         #[qinvokable] fn reboot_system(self: Pin<&mut WelcomeController>);
@@ -124,6 +125,10 @@ impl qobject::WelcomeController {
 
     pub fn device_info_json(&self) -> QString {
         QString::from(&crate::tasks::device_info_json())
+    }
+
+    pub fn apply_keyboard(&self, layout: QString, variant: QString) {
+        crate::tasks::apply_keyboard(&layout.to_string(), &variant.to_string())
     }
 
     pub fn set_setting(&self, key: QString, value: QString) -> bool {
