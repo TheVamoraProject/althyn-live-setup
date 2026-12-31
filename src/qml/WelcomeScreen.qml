@@ -401,7 +401,7 @@ Window {
 
         Image {
             anchors.fill: parent
-            source: "assets/backgrounds/background.jpg"
+            source: "assets/backgrounds/lock-sky.jpg"
             fillMode: Image.PreserveAspectCrop
         }
 

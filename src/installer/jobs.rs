@@ -47,7 +47,7 @@ GRUB_TIMEOUT=5
 GRUB_DISTRIBUTOR=\"VamoraOS\"
 GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"
 GRUB_CMDLINE_LINUX=\"\"
-GRUB_BACKGROUND=\"/etc/VamoraSys/wallpapers/background.jpg\"
+GRUB_BACKGROUND=\"/etc/VamoraSys/wallpapers/lock-sky.jpg\"
 GRUB_DISABLE_OS_PROBER=true
 ";
 /// Size in bytes of a block device or file.
@@ -1509,8 +1509,8 @@ impl Install {
             let t = l.trim_start();
             !t.starts_with('#') && t.starts_with("GRUB_BACKGROUND=")
         });
-        if !has_background && t.exists("/etc/VamoraSys/wallpapers/background.jpg") {
-            c = set_shell_var(&c, "GRUB_BACKGROUND", "\"/etc/VamoraSys/wallpapers/background.jpg\"");
+        if !has_background && t.exists("/etc/VamoraSys/wallpapers/lock-sky.jpg") {
+            c = set_shell_var(&c, "GRUB_BACKGROUND", "\"/etc/VamoraSys/wallpapers/lock-sky.jpg\"");
         }
         patch_grub_scripts(&t, &rn)?;
         if !self.cfg.advanced.kernel_params.trim().is_empty() {
